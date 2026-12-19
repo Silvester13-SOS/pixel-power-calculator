@@ -910,13 +910,23 @@
         </div>
 
         <div class="field" id="injModelFirstWrap" style="margin-bottom:10px;">
-          <label>Pixels before first injection <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(within each port)</span> <button class="info-btn" onclick="toggleTip(this,'injModelFirst')">i</button></label>
+          <label>Pixels before first injection <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(from port start)</span> <button class="info-btn" onclick="toggleTip(this,'injModelFirst')">i</button></label>
           <input type="number" id="injModelFirst" value="100" min="1" step="10">
+          <div class="field-hint">
+            Distance from <strong>pixel 1 of each port</strong> (the port is already a fresh PSU feed) to the
+            <strong>first injection tap</strong> inside that port. Reset applies to every port.<br>
+            <em>Example:</em> 2 ports &times; 500 px with this = 100 &rarr; taps fire at global px 100 (port 1) and global px 600 (port 2).
+          </div>
         </div>
 
         <div class="field" id="injModelSpacingWrap" style="margin-bottom:10px;">
-          <label>Injection spacing <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(pixels between taps, within each port)</span> <button class="info-btn" onclick="toggleTip(this,'injModelSpacing')">i</button></label>
+          <label>Injection spacing <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(tap-to-tap, within port)</span> <button class="info-btn" onclick="toggleTip(this,'injModelSpacing')">i</button></label>
           <input type="number" id="injModelSpacing" value="100" min="10" step="10">
+          <div class="field-hint">
+            Distance from <strong>one injection tap to the next</strong>, measured from the previous tap (not from the port start).
+            A port start only drives the <em>first-tap</em> distance above; after that, taps repeat at this spacing until the port ends.<br>
+            <em>Example:</em> first = 100, spacing = 150 &rarr; taps at px 100, 250, 400, 550&hellip; within each port.
+          </div>
         </div>
 
         <div class="field" style="margin-bottom:10px;">
@@ -4504,25 +4514,39 @@ const TIPS = {
     </div>`
   },
   injModelFirst: {
-    title: 'Pixels Before First Injection',
+    title: 'Pixels Before First Injection (from port start)',
     body: `<div class="tip-section">
-      <div class="tip-section-head">What to enter</div>
-      The number of pixels fed by the <strong>initial-push path</strong> (pigtail + extension) before the first injection tap takes over.
-      This is the only part of the strand whose current flows through the pigtail.
+      <div class="tip-section-head">What this measures</div>
+      The distance, in pixels, from <strong>pixel 1 of each port</strong> to the <strong>first injection tap</strong>
+      inside that port. A port start is itself a fresh PSU feed (the controller's V+/V&minus; terminal), so these
+      initial pixels are fed by the pigtail + extension, and after this many pixels the first injection tap takes over.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Does it reset per port?</div>
+      <strong>Yes.</strong> Every controller port is physically a separate PSU feed, so this count restarts at each
+      port boundary. Example: a 1000-px prop split across 2 ports (500 px each) with this set to 100 fires a tap at
+      <em>global px 100</em> (100 into port 1) and another at <em>global px 600</em> (100 into port 2).
     </div>
     <div class="tip-section">
       <div class="tip-section-head">How to pick a value</div>
-      &bull; <strong>50&ndash;150 px</strong> &mdash; typical for a prop with aggressive injection every 100 px.<br>
+      &bull; <strong>50&ndash;150 px</strong> &mdash; typical for aggressive injection every ~100 px.<br>
       &bull; <strong>300&ndash;500 px</strong> &mdash; longer initial segment before voltage drop forces a tap.<br>
-      The right value is dictated by your voltage budget &mdash; see the injection advice section for guidance.
+      The right value comes from your voltage budget &mdash; see the injection advice section for guidance.
     </div>`
   },
   injModelSpacing: {
-    title: 'Injection Spacing',
+    title: 'Injection Spacing (tap-to-tap, within port)',
     body: `<div class="tip-section">
-      <div class="tip-section-head">What to enter</div>
-      Number of pixels between adjacent injection taps. Combined with "pixels before first injection", this tells the tool
-      how many injection cables you need and how much current each one carries.
+      <div class="tip-section-head">What this measures</div>
+      The distance, in pixels, from <strong>one injection tap to the next</strong>, measured from the <em>previous tap</em>
+      &mdash; not from the port start. The port start only drives the <em>first-tap</em> distance (field above); after that,
+      every subsequent tap is this many pixels after the last one, until the port ends and the pattern restarts.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Worked example</div>
+      First-injection = 100, spacing = 150, port length = 700 px &rarr; taps fire within each port at:<br>
+      &nbsp;&nbsp;px <strong>100</strong>, then 100+150 = <strong>250</strong>, then <strong>400</strong>, then <strong>550</strong>, then <strong>700</strong> (end).<br>
+      On a 2-port prop, port 2 repeats the same pattern starting fresh from its own pixel 1.
     </div>
     <div class="tip-section">
       <div class="tip-section-head">Typical values</div>
