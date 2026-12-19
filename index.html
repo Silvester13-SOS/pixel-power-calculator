@@ -378,6 +378,22 @@
   .strand-map-legend .sm-lg-line.peak { border-top-style: dashed; border-top-color: #e5e7eb; }
   .strand-map-legend .sm-lg-line.rwu  { border-top-style: dashed; border-top-color: var(--ok); }
   .strand-map-legend .sm-lg-line.user { border-top-style: solid;  border-top-color: var(--accent); border-top-width: 3px; }
+  .strand-map-legend .sm-lg-line.noinj { border-top-style: solid;  border-top-color: rgba(34,197,94,.55); border-top-width: 10px; }
+  .strand-map-legend .sm-lg-line.fps   { border-top-style: dashed; border-top-color: var(--danger); border-top-width: 2px; }
+
+  /* Hero diagram pair — stacked "feed chain" zoom on top, "strand map" below */
+  .sm-section-title {
+    font-size: .78rem; font-weight: 700;
+    margin: 14px 10px 4px;
+    color: var(--muted); letter-spacing: .02em;
+  }
+  .sm-section-title:first-of-type { margin-top: 2px; }
+  .strand-map .sm-no-inj-zone  { fill: rgba(34,197,94,.10); stroke: rgba(34,197,94,.25); stroke-width: 1; stroke-dasharray: 2 2; }
+  .strand-map .sm-no-inj-label { fill: var(--ok); font-weight: 700; font-size: 11px; }
+  .strand-map .sm-fps-line     { stroke: var(--danger); stroke-width: 2; stroke-dasharray: 6 4; }
+  .strand-map .sm-fps-label    { fill: var(--danger); font-size: 10.5px; font-weight: 700; }
+  .strand-map .sm-port-div     { stroke: #c084fc; stroke-width: 1.2; stroke-dasharray: 2 3; opacity: .7; }
+  .strand-map .sm-port-label   { fill: #c084fc; font-size: 10px; font-weight: 600; }
 
   /* Smart recommendations block — sits under the strand map */
   .sm-reco {
@@ -681,6 +697,24 @@
         The <strong>output cap</strong> your show runs at &mdash; i.e. xLights <em>Max Brightness</em> or the equivalent in your sequencer.
         This is the <em>ceiling</em> if a sustained all-white scene ever fires. Most shows cap at 60&ndash;80%.
         <strong>RWU below</strong> handles the "how much of that cap do I actually average" question.
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Target FPS (data side) <button class="info-btn" onclick="toggleTip(this,'dataFps')">i</button>
+        <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(WS2811 clock ceiling)</span>
+      </label>
+      <select id="dataFps">
+        <option value="20">20 fps — slow / legacy (1650 px/port)</option>
+        <option value="30">30 fps — ok for mapped video (1100 px/port)</option>
+        <option value="40" selected>40 fps — show default (833 px/port)</option>
+        <option value="60">60 fps — smooth / small props (550 px/port)</option>
+        <option value="80">80 fps — strobes / fast effects (408 px/port)</option>
+      </select>
+      <div class="field-hint">
+        WS2811 clock budget caps pixels per <strong>data port</strong>. 833 px @ 40 fps is the industry
+        default. Exceed this and your effective FPS drops — a 3000-px prop on one port would
+        clock at ~11 fps instead of 40.
       </div>
     </div>
 
@@ -2015,6 +2049,82 @@ async function copyBuildLink(btn) {
   setTimeout(() => { btn.innerHTML = orig; btn.disabled = false; }, 1800);
 }
 
+// ── Saved strings registry (Phase 1 of Show Planning tab groundwork) ───────
+// localStorage-backed registry of completed single-string builds that the
+// user has "saved for Show Planning". The Show Planning tab (Phase 2) will
+// consume this list to let users compose multiple saved strings onto a
+// single controller. Nothing else reads from this yet — the handoff point
+// is just defined here so Phase 2 doesn't rework the schema.
+//
+// Schema (JSON in SAVED_STRINGS_KEY):
+//   { version: 1, strings: [{ id, nickname, savedAt, sidebarState, resultSummary }] }
+// `sidebarState` is the raw _collectSidebarState() so Phase 2 can replay
+// calculate() for fresh numbers. `resultSummary` is a cached peek for
+// quick list rendering — never trusted as truth.
+const SAVED_STRINGS_KEY = 'pixelCalcStrings_v1';
+const SAVED_STRINGS_CAP = 50;
+
+const savedStrings = {
+  _read() {
+    try {
+      const raw = localStorage.getItem(SAVED_STRINGS_KEY);
+      if (!raw) return [];
+      const p = JSON.parse(raw);
+      return p && p.version === 1 && Array.isArray(p.strings) ? p.strings : [];
+    } catch (e) { return []; }
+  },
+  _write(arr) {
+    try {
+      // Cap at SAVED_STRINGS_CAP (oldest-first pruning).
+      const clipped = arr.slice(-SAVED_STRINGS_CAP);
+      localStorage.setItem(SAVED_STRINGS_KEY, JSON.stringify({ version: 1, strings: clipped }));
+    } catch (e) { /* localStorage full or denied — silent */ }
+  },
+  list() { return this._read(); },
+  get(id) { return this._read().find(s => s.id === id) || null; },
+  add(nickname, sidebarState, resultSummary) {
+    const id = 'str_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+    const entry = {
+      id,
+      nickname: String(nickname || 'Unnamed string').slice(0, 80),
+      savedAt: new Date().toISOString(),
+      sidebarState,
+      resultSummary
+    };
+    const arr = this._read();
+    arr.push(entry);
+    this._write(arr);
+    return entry;
+  },
+  remove(id) {
+    const arr = this._read().filter(s => s.id !== id);
+    this._write(arr);
+  }
+};
+
+// Last calculated results summary — populated by calculate() so saveString()
+// can snapshot it without re-running the whole calc. Keep this minimal;
+// Phase 2 re-computes from sidebarState on display anyway.
+let _lastResultSummary = null;
+
+async function saveString(btn) {
+  if (!_lastResultSummary) {
+    alert('Click Calculate first — nothing to save yet.');
+    return;
+  }
+  const defaultName = `${_lastResultSummary.numPixels}px ${_lastResultSummary.VOLTS}V strand`;
+  const nickname = window.prompt('Nickname for this string (shown in Show Planning):', defaultName);
+  if (nickname === null) return;   // user cancelled
+  const nick = nickname.trim() || defaultName;
+  const state = _collectSidebarState();
+  const entry = savedStrings.add(nick, state, _lastResultSummary);
+  if (!btn) return;
+  const orig = btn.innerHTML;
+  btn.innerHTML = `&#10003; Saved as "${entry.nickname.length > 20 ? entry.nickname.slice(0, 20) + '…' : entry.nickname}"`;
+  btn.disabled = true;
+  setTimeout(() => { btn.innerHTML = orig; btn.disabled = false; }, 2400);
+}
+
 // ── Telemetry (Discord webhook) ────────────────────────────────────────────
 // Posts every Calculate click and every "Report a Problem" submission to a
 // Discord channel the maintainer owns. Fire-and-forget: if the webhook is
@@ -2482,13 +2592,75 @@ function buildDcDiagramSvg(d) {
   return s;
 }
 
-// ── Strand-map SVG builder ───────────────────────────────────────────────────
-// Horizontal timeline of the actual pixel strand with vertical markers showing
+// ── Feed-chain close-up SVG (top of the hero pair) ──────────────────────────
+// Zoomed view of just the first ~30 feet of the physical chain:
+// PSU → optional pigtail → extension → Pixel 1. Shows peak + RWU voltage
+// drops on every segment, colors the extension red if ampacity-overloaded,
+// and flips Pixel 1 to the "bad" style if the arriving voltage is below the
+// configured minimum. Everything after Pixel 1 is deliberately out-of-frame —
+// that's what the strand-map (bottom SVG) is for.
+function buildFeedChainSvg(d) {
+  const vbW = 940, vbH = 230;
+  const yMain = 55, hBox = 95;
+  const yWire = yMain + hBox / 2;
+  const xPSU = 20,  wPSU = 150;
+  const xP1  = 720, wP1  = 200;
+  const xWireStart = xPSU + wPSU;
+  const xPigEnd    = d.pigtailOn ? Math.round(xWireStart + (xP1 - xWireStart) * 0.35) : xWireStart;
+
+  const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  let s = `<svg class="vdrop-diagram" viewBox="0 0 ${vbW} ${vbH}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Feed chain close-up — PSU to pixel 1">
+    <defs>
+      <marker id="fcArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0,0 L10,5 L0,10 z" class="vd-arrowhead"/>
+      </marker>
+    </defs>
+
+    <!-- PSU / controller port box -->
+    <rect class="vd-box-fill" x="${xPSU}" y="${yMain}" width="${wPSU}" height="${hBox}" rx="8"/>
+    <text class="vd-title" x="${xPSU + wPSU/2}" y="${yMain + 22}" text-anchor="middle">Controller port / PSU</text>
+    <text x="${xPSU + wPSU/2}" y="${yMain + 46}" text-anchor="middle" style="font-weight:700;font-size:15px;">${d.VOLTS}V DC</text>
+    <text class="vd-sub" x="${xPSU + wPSU/2}" y="${yMain + 66}" text-anchor="middle">${d.mainFeedAmps.toFixed(2)}A peak</text>
+    <text class="vd-rwu" x="${xPSU + wPSU/2}" y="${yMain + 84}" text-anchor="middle">${d.rwuMainFeedAmps.toFixed(2)}A RWU (${Math.round(d.rwuFactor*100)}%)</text>`;
+
+  if (d.pigtailOn) {
+    const xMid = (xWireStart + xPigEnd) / 2;
+    s += `
+    <line class="vd-wire" x1="${xWireStart}" y1="${yWire}" x2="${xPigEnd}" y2="${yWire}"/>
+    <text class="vd-title" x="${xMid}" y="${yWire - 22}" text-anchor="middle">Pigtail</text>
+    <text class="vd-sub"   x="${xMid}" y="${yWire - 7}" text-anchor="middle">${esc(d.pigtailGauge)} AWG · ${d.pigtailLen} ft</text>
+    <text class="vd-drop"  x="${xMid}" y="${yWire + 22}" text-anchor="middle">−${d.vdropPigtail.toFixed(3)}V</text>
+    <text class="vd-rwu"   x="${xMid}" y="${yWire + 38}" text-anchor="middle">−${d.rwuVdropPigtail.toFixed(3)}V RWU</text>`;
+  }
+
+  const xExtMid = (xPigEnd + xP1) / 2;
+  const extOkAttr = d.extOk ? '' : 'stroke="var(--danger)"';
+  s += `
+    <line class="vd-wire" x1="${xPigEnd}" y1="${yWire}" x2="${xP1}" y2="${yWire}" marker-end="url(#fcArr)" ${extOkAttr}/>
+    <text class="vd-title" x="${xExtMid}" y="${yWire - 22}" text-anchor="middle">Extension ${d.extOk ? '' : '⚠'}</text>
+    <text class="vd-sub"   x="${xExtMid}" y="${yWire - 7}" text-anchor="middle">${esc(d.extGauge)} AWG · ${d.extLen} ft</text>
+    <text class="vd-drop"  x="${xExtMid}" y="${yWire + 22}" text-anchor="middle">−${d.vdropExtension.toFixed(3)}V</text>
+    <text class="vd-rwu"   x="${xExtMid}" y="${yWire + 38}" text-anchor="middle">−${d.rwuVdropExtension.toFixed(3)}V RWU</text>`;
+
+  const p1Class = (d.vAtStrip >= d.minV) ? 'vd-box-ok' : 'vd-box-bad';
+  s += `
+    <rect class="${p1Class}" x="${xP1}" y="${yMain}" width="${wP1}" height="${hBox}" rx="8"/>
+    <text class="vd-title" x="${xP1 + wP1/2}" y="${yMain + 22}" text-anchor="middle">Pixel 1 ${d.vAtStrip >= d.minV ? '' : '⚠'}</text>
+    <text x="${xP1 + wP1/2}" y="${yMain + 48}" text-anchor="middle" style="font-weight:700;font-size:17px;">${d.vAtStrip.toFixed(2)}V</text>
+    <text class="vd-rwu" x="${xP1 + wP1/2}" y="${yMain + 68}" text-anchor="middle">${d.rwuVAtStrip.toFixed(2)}V RWU</text>
+    <text class="vd-sub" x="${xP1 + wP1/2}" y="${yMain + 86}" text-anchor="middle">(must be ≥ ${d.minV}V)</text>`;
+
+  s += `</svg>`;
+  return s;
+}
+
+// ── Strand-map SVG builder (bottom of the hero pair) ─────────────────────────
+// Horizontal timeline of the full pixel strand with vertical markers showing
 // three overlays: where the user chose to inject, where the peak-white math
-// says taps should fall, and where RWU-scaled math says they could fall.
-// The gap between the white and green markers is the "conservatism cost" of
-// sizing to peak vs typical show load — useful for talking users off the
-// ledge when they say "the tool is too aggressive."
+// says taps should fall, and where RWU-scaled math says they could fall. Also
+// shades a "no-injection-needed" zone from Pixel 1 to pixPerSegRwu, draws a
+// red dashed FPS-ceiling line at maxPixelsAtFps, and overlays port-split
+// dividers when the prop exceeds one data port's budget.
 function buildStrandMapSvg(d) {
   const vbW = 940, vbH = 230;
   const xPSU = 20, wPSU = 110;
@@ -2519,6 +2691,18 @@ function buildStrandMapSvg(d) {
     <text class="sm-sub" x="${xStrandStart}" y="${yStrandBot + 15}" text-anchor="start">px 1</text>
     <text class="sm-sub" x="${xStrandEnd}" y="${yStrandBot + 15}" text-anchor="end">px ${d.numPixels.toLocaleString()}</text>
     <text class="sm-sub" x="${(xStrandStart + xStrandEnd)/2}" y="${yStrandTop - 6}" text-anchor="middle">${d.numPixels.toLocaleString()} pixels · ${(d.spacingFt*12).toFixed(1)}&quot; spacing · ${(d.numPixels * d.spacingFt).toFixed(0)} ft total</text>`;
+
+  // ── "No injection needed" zone — shaded band from px 1 to pixPerSegRwu ──
+  // This is the answer to "what can I get away with in RWU before adding
+  // injection?" A single feed from pixel 1 holds voltage above minV all the
+  // way through ${pixPerSegRwu} pixels when the show averages RWU load.
+  if (d.pixPerSegRwu > 0 && d.pixPerSegRwu <= d.numPixels) {
+    const xZoneEnd = pxToX(d.pixPerSegRwu);
+    const zoneW = xZoneEnd - xStrandStart;
+    s += `
+    <rect class="sm-no-inj-zone" x="${xStrandStart}" y="${yStrandTop - 2}" width="${zoneW}" height="${yStrandBot - yStrandTop + 4}" rx="3"/>
+    <text class="sm-no-inj-label" x="${(xStrandStart + xZoneEnd)/2}" y="${yStrandTop - 22}" text-anchor="middle">&#9989; ≤ ${d.pixPerSegRwu} px — single feed holds voltage under RWU</text>`;
+  }
 
   // ── RWU-recommended markers (green, drawn under peak so peak is on top) ──
   if (d.pixPerSegRwu > 0 && d.pixPerSegRwu < d.numPixels) {
@@ -2576,13 +2760,47 @@ function buildStrandMapSvg(d) {
     }
   }
 
-  s += `</svg>
-  <div class="strand-map-legend">
-    <span><span class="sm-lg-line user"></span>Your injection config${d.injModelOn ? '' : ' (injection modelling off)'}</span>
-    <span><span class="sm-lg-line peak"></span>Peak-white recommended taps (every ${d.pixPerSegPeak || '—'} px)</span>
-    <span><span class="sm-lg-line rwu"></span>RWU-recommended taps (every ${d.pixPerSegRwu || '—'} px @ ${Math.round(d.rwuFactor*100)}%)</span>
-  </div>`;
+  // ── FPS ceiling + port-split dividers (data-side overlay) ──
+  // Draws a red dashed vertical line at the WS2811 clock ceiling, plus
+  // purple dashed dividers every maxPixelsAtFps pixels showing where the
+  // prop must be chopped into a new controller port to meet target FPS.
+  if (d.fpsLimited && d.maxPixelsAtFps > 0 && d.maxPixelsAtFps < d.numPixels) {
+    const xFps = pxToX(d.maxPixelsAtFps);
+    s += `
+    <line class="sm-fps-line" x1="${xFps}" y1="${yStrandTop - 48}" x2="${xFps}" y2="${yStrandBot + 42}"/>
+    <text class="sm-fps-label" x="${xFps}" y="${yStrandTop - 52}" text-anchor="middle">&#9888; FPS ceiling @ ${d.fps}fps = ${d.maxPixelsAtFps.toLocaleString()} px</text>`;
+
+    // Additional port-split markers for the chunks beyond the first
+    for (let k = 2; k <= d.portsNeeded && k <= 12; k++) {
+      const splitPx = k * d.maxPixelsAtFps;
+      if (splitPx >= d.numPixels) break;
+      const xSplit = pxToX(splitPx);
+      s += `
+    <line class="sm-port-div" x1="${xSplit}" y1="${yStrandTop - 42}" x2="${xSplit}" y2="${yStrandBot + 38}"/>
+    <text class="sm-port-label" x="${xSplit}" y="${yStrandTop - 46}" text-anchor="middle">port ${k + 1} start</text>`;
+    }
+
+    // Caption under the strand showing the port split
+    s += `
+    <text class="sm-port-label" x="${(xStrandStart + xStrandEnd)/2}" y="${yStrandBot + 50}" text-anchor="middle">&rarr; needs ${d.portsNeeded} controller ports at ${d.fps} fps (each ≤ ${d.maxPixelsAtFps.toLocaleString()} px)</text>`;
+  }
+
+  s += `</svg>`;
   return s;
+}
+
+// ── Strand-map legend ────────────────────────────────────────────────────────
+// Extracted so the single legend block can sit under BOTH SVGs (feed-chain
+// close-up and injection timeline) in the hero section instead of being
+// baked into the bottom SVG's markup.
+function buildStrandMapLegend(d) {
+  return `<div class="strand-map-legend">
+    <span><span class="sm-lg-line user"></span>Your injection config${d.injModelOn ? '' : ' (injection modelling off)'}</span>
+    <span><span class="sm-lg-line peak"></span>Peak-white recommended taps</span>
+    <span><span class="sm-lg-line rwu"></span>RWU-recommended taps (${Math.round(d.rwuFactor*100)}%)</span>
+    <span><span class="sm-lg-line noinj"></span>Single feed covers (≤ ${d.pixPerSegRwu || '—'} px @ RWU)</span>
+    ${d.fpsLimited ? `<span><span class="sm-lg-line fps"></span>FPS data ceiling</span>` : ''}
+  </div>`;
 }
 
 // ── Strand-map recommendations ───────────────────────────────────────────────
@@ -2593,6 +2811,22 @@ function buildStrandMapSvg(d) {
 // the math supports — not to override their design, just surface the delta.
 function buildStrandMapRecos(d) {
   const recos = [];
+
+  // Data-side FPS ceiling — surfaced regardless of injection-modelling state
+  // because it's a controller constraint that applies to every single-port build.
+  if (d.fpsLimited) {
+    recos.push({
+      tag: 'peak',
+      text: `&#9888; <strong>Data side: needs ${d.portsNeeded} controller ports at ${d.fps} fps</strong>. WS2811's serial clock can only push <strong>${d.maxPixelsAtFps.toLocaleString()} px/port</strong> at ${d.fps} fps — running all ${d.numPixels.toLocaleString()} pixels on one port would drop effective FPS to ~${Math.round(1e6/(50 + 30*d.numPixels))}fps and effects would look like a slideshow. The red dashed line + purple dividers on the strand map show where each port's budget ends.`
+    });
+  } else if (d.maxPixelsAtFps > 0) {
+    const headroomPct = Math.max(0, Math.round((d.maxPixelsAtFps - d.numPixels) / d.maxPixelsAtFps * 100));
+    recos.push({
+      tag: 'rwu',
+      text: `&#9989; <strong>Data side: fits in one port.</strong> ${d.numPixels.toLocaleString()} px clocks comfortably at ${d.fps} fps (ceiling ${d.maxPixelsAtFps.toLocaleString()} px/port).${headroomPct > 0 ? ' ' + headroomPct + '% headroom remaining.' : ''}`
+    });
+  }
+
   if (!d.injModelOn) {
     // No injection modelled — only hint if the math says they could benefit.
     if (d.pixPerSegPeak > 0 && d.numPixels > d.pixPerSegPeak) {
@@ -2894,6 +3128,16 @@ function calculate() {
         return count;
       })();
 
+  // ── Data-side math: WS2811 clock ceiling per port ─────────────────────────
+  // WS2811 serial clock: ~30 µs/pixel + ~50 µs reset gap between frames.
+  // max px/port = floor((1,000,000/fps − 50) / 30)
+  // e.g. 40 fps → 833, 60 fps → 550. Independent of voltage/power — this is
+  // the controller's silicon-level limit regardless of how good the wiring is.
+  const fps = Math.max(1, vn('dataFps') || 40);
+  const maxPixelsAtFps = Math.max(1, Math.floor((1e6/fps - 50) / 30));
+  const portsNeeded = Math.max(1, Math.ceil(numPixels / maxPixelsAtFps));
+  const fpsLimited = numPixels > maxPixelsAtFps;
+
   // ── Build voltage-drop chart data (injection segment, starting at vAtStrip) ──
   // Shows voltage at the farthest pixel as segment length increases,
   // using the N² taper model for each wire gauge.
@@ -3177,6 +3421,20 @@ function calculate() {
       ${items.map(x => `<div class="review-item"><strong>${x.t}</strong><span class="ri-body">${x.b}</span></div>`).join('')}
     </div>`;
 
+  // Snapshot a compact summary for the Save-this-string button. Phase 2
+  // (Show Planning tab) re-runs calculate() from the saved sidebarState
+  // anyway, so this is a preview-only cache — don't add anything the
+  // composition view can't recompute.
+  _lastResultSummary = {
+    numPixels, VOLTS, brightness, rwuFactor, minV,
+    mainFeedAmps, rwuMainFeedAmps,
+    numPS, psName: ps.name, psWatts: ps.watts, numCircuits,
+    fps, maxPixelsAtFps, portsNeeded, fpsLimited,
+    pixPerSegPeak: pixPerSeg, pixPerSegRwu,
+    injModelOn, injModelPattern,
+    savedCalcVersion: 1
+  };
+
   document.getElementById('results').innerHTML = `
     <!-- ── PDF EXPORT TOOLBAR (Batch D: #6) ───────────────────────── -->
     <div class="result-toolbar">
@@ -3185,6 +3443,9 @@ function calculate() {
       </button>
       <button class="pdf-btn" onclick="copyBuildLink(this)" title="Copy a shareable URL that opens the tool with these exact inputs">
         <span class="pdf-btn-icon">&#128279;</span> Copy Build Link
+      </button>
+      <button class="pdf-btn" onclick="saveString(this)" title="Save this single-string build so the Show Planning tab can compose it onto a controller">
+        <span class="pdf-btn-icon">&#128190;</span> Save for Show Planning
       </button>
       <button class="pdf-btn" onclick="reportProblem(this)" title="Send a bug report with your current inputs and results to the maintainer">
         <span class="pdf-btn-icon">&#128680;</span> Report a Problem
@@ -3204,26 +3465,42 @@ function calculate() {
     ${reviewBlock('caution',  '&#9888; Cautions',         cautions)}
     ${reviewBlock('wins',     '&#10003; What you got right', wins)}
 
-    <!-- ── STRAND MAP (hero) — peak vs RWU injection overlay + smart recos ── -->
+    <!-- ── STRAND MAP (hero) — two stacked diagrams + smart recos ── -->
+    <!-- Top: zoomed feed-chain close-up (PSU → pigtail → extension → pixel 1)
+         Bottom: full strand timeline with peak/RWU/user markers, no-injection
+         zone shading, FPS ceiling line, and port-split dividers when the
+         prop exceeds one data port's budget at the chosen FPS. -->
     <div class="result-section" data-rs-id="strand-map">
-      <div class="result-section-header">&#128269; Strand Map &mdash; your taps vs peak-white vs RWU recommendation</div>
+      <div class="result-section-header">&#128269; Strand Map &mdash; feed chain zoom + full-port injection timeline</div>
       <div class="result-section-body">
         <div class="strand-map-wrap">
+          <div class="sm-section-title">Feed Chain Close-Up &mdash; port &rarr; pigtail &rarr; extension &rarr; pixel 1</div>
+          ${buildFeedChainSvg({
+            VOLTS, minV, numPixels,
+            pigtailOn, pigtailGauge, pigtailLen, extGauge, extLen,
+            vdropPigtail, vdropExtension, rwuVdropPigtail, rwuVdropExtension,
+            mainFeedAmps, rwuMainFeedAmps, vAtStrip, rwuVAtStrip, rwuFactor,
+            extOk
+          })}
+          <div class="sm-section-title">Strand Injection Map &mdash; full port-worth of pixels</div>
           ${buildStrandMapSvg({
             VOLTS, minV, numPixels, spacingFt,
             pigtailOn, pigtailGauge, extGauge, extLen,
             vdropPigtail, vdropExtension,
             mainFeedAmps, rwuMainFeedAmps, rwuFactor,
             injModelOn, injModelPattern, injModelFirst, injModelSpacing, injModelLen, injGauge,
-            pixPerSegPeak: pixPerSeg, pixPerSegRwu
+            pixPerSegPeak: pixPerSeg, pixPerSegRwu,
+            fps, maxPixelsAtFps, portsNeeded, fpsLimited
           })}
+          ${buildStrandMapLegend({ injModelOn, rwuFactor, fpsLimited, pixPerSegRwu })}
         </div>
         ${(() => {
           const recos = buildStrandMapRecos({
             injModelOn, injModelPattern, injModelFirst, injModelSpacing,
             numPixels, pixPerSegPeak: pixPerSeg, pixPerSegRwu,
             numInjPointsUser, numInjPointsPeak, numInjPointsRwu,
-            rwuFactor, vBudgetStrip, VOLTS, minV
+            rwuFactor, vBudgetStrip, VOLTS, minV,
+            fps, maxPixelsAtFps, portsNeeded, fpsLimited
           });
           if (recos.length === 0) return '';
           return `<div class="sm-reco">
@@ -3686,6 +3963,33 @@ const TIPS = {
       injection decision) uses <strong>100% white worst case</strong> regardless of this slider &mdash; because a stuck
       effect or test pattern can hit full output and your hardware has to survive it. The brightness slider shows as a
       reference column, not as a safety driver.
+    </div>`
+  },
+  dataFps: {
+    title: 'Target FPS — WS2811 data clock ceiling',
+    body: `<div class="tip-section">
+      <div class="tip-section-head">The math</div>
+      WS2811 pixels clock serial data at ~30 µs per pixel, plus a ~50 µs reset gap between frames.
+      Max pixels per data port = <strong>floor((1,000,000 / fps − 50) / 30)</strong>.<br><br>
+      &bull; 20 fps → 1650 px<br>
+      &bull; 30 fps → 1100 px<br>
+      &bull; 40 fps → 833 px <em>(industry default)</em><br>
+      &bull; 60 fps → 550 px<br>
+      &bull; 80 fps → 408 px
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Why it matters</div>
+      This is <strong>data-side</strong>, separate from power. A string that's electrically fine at
+      3000 pixels on one port will still fail as a show because the controller physically can't
+      clock 3000 WS2811 pixels at 40 fps — effective frame rate drops to ~11 fps and effects look like
+      a slideshow. The Strand Map below draws a red ceiling line at this limit and the Build
+      Interpretation will suggest splitting onto multiple controller ports when a prop exceeds it.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">What FPS to pick</div>
+      <strong>40 fps</strong> is a safe default for most shows. Pick <strong>60 fps</strong> if you
+      run strobes, fast chases or synced-to-audio effects where 40 fps starts to look choppy. Only
+      drop to 20 fps if you're on a legacy controller that can't keep up at 40.
     </div>`
   },
   rwuFactor: {
