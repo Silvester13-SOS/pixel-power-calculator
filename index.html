@@ -853,6 +853,20 @@
       <div class="field-hint"><strong>80%</strong> gives the supply room to breathe — runs cooler, lasts longer.</div>
     </div>
 
+    <div class="field" style="margin-bottom:8px;">
+      <label style="cursor:pointer; display:flex; align-items:center; gap:8px;">
+        <input type="checkbox" id="psSizingRwu" style="width:15px;height:15px;accent-color:var(--accent);cursor:pointer;">
+        <span style="color:var(--text); font-weight:600;">Size PSUs for RWU load (fewer PSUs)</span>
+        <button class="info-btn" onclick="toggleTip(this,'psSizingRwu')">i</button>
+      </label>
+      <div class="field-hint" style="padding:6px 8px; background:rgba(245,158,11,.06); border-radius:5px; border-left:2px solid var(--warn);">
+        By default, PSU count is sized to survive a stuck <strong>100% white at your brightness cap</strong>.
+        Enable this to size for your <strong>RWU average</strong> instead — fewer PSUs, but pixels will
+        brown out if a sustained all-white moment ever fires. Use only if you trust the RWU setting above
+        reflects reality.
+      </div>
+    </div>
+
     <div class="section-label">AC Circuit Settings</div>
 
     <div class="field">
@@ -2735,10 +2749,19 @@ function calculate() {
   const mainPSFeedsFullStrand = (!injModelOn) || (injModelSource === 'same');
   const mainWattsDC = mainPSFeedsFullStrand ? totalWattsDC : (mainPixels * wattsPerPixel * brightness);
 
-  // PS sizing with derate (main)
+  // PS sizing with derate (main).
+  //   peak-sizing (default): PSU count survives 100% white at the brightness cap
+  //   RWU-sizing (opt-in):   PSU count covers only the RWU average draw —
+  //                           fewer PSUs, but a sustained all-white moment will
+  //                           cause the PSU to current-limit and pixels to brown out.
+  // The toggle lives in the sidebar as #psSizingRwu. We always compute both so
+  // the UI can show the tradeoff side-by-side.
   const usableWatts  = ps.watts * psDerate;
   const usableAmps   = ps.amps * psDerate;
-  const numPS        = Math.max(1, Math.ceil(mainWattsDC / usableWatts));
+  const psSizingRwu  = !!document.getElementById('psSizingRwu')?.checked;
+  const numPsPeak    = Math.max(1, Math.ceil(mainWattsDC / usableWatts));
+  const numPsRwu     = Math.max(1, Math.ceil((mainWattsDC * rwuFactor) / usableWatts));
+  const numPS        = psSizingRwu ? numPsRwu : numPsPeak;
   const wattsPerPS   = mainWattsDC / numPS;
   const ampsPerPS    = wattsPerPS / VOLTS;
 
@@ -3266,10 +3289,24 @@ function calculate() {
       </div>
 
       <div class="card ${numPS > 10 ? 'warn' : 'ok'}">
-        <div class="card-title">Power Supplies</div>
+        <div class="card-title">Power Supplies${psSizingRwu ? ' <span style="font-size:.7rem; color:var(--warn); font-weight:600;">· RWU-sized</span>' : ''}</div>
         <div class="card-value">${numPS}</div>
         <div class="card-unit">${ps.name}</div>
         <div class="card-detail">
+          ${psSizingRwu
+            ? `<div style="padding:5px 8px; margin-bottom:6px; background:rgba(245,158,11,.08); border-left:2px solid var(--warn); border-radius:0 5px 5px 0; font-size:.74rem;">
+                 <strong style="color:var(--warn);">RWU sizing mode:</strong>
+                 covers your <strong>${Math.round(rwuFactor*100)}% RWU</strong> average (${(mainWattsDC*rwuFactor).toFixed(0)}W). A sustained
+                 100%-white moment at your ${Math.round(brightness*100)}% cap would need
+                 <strong>${numPsPeak} PSU${numPsPeak!==1?'s':''}</strong> &mdash; you'd be
+                 <strong>${numPsPeak - numPS}</strong> short there and would see brown-out / current-limit.
+               </div>`
+            : `<div style="padding:5px 8px; margin-bottom:6px; background:rgba(79,142,247,.07); border-left:2px solid var(--accent); border-radius:0 5px 5px 0; font-size:.74rem;">
+                 <strong style="color:var(--accent);">Peak-sized (default):</strong>
+                 covers 100% white at your ${Math.round(brightness*100)}% brightness cap (${mainWattsDC.toFixed(0)}W). If you
+                 trust RWU is ${Math.round(rwuFactor*100)}%, the sidebar toggle "Size PSUs for RWU load" would drop this to
+                 <strong>${numPsRwu} PSU${numPsRwu!==1?'s':''}</strong>.
+               </div>`}
           <strong>Rated:</strong> ${ps.watts}W / ${ps.volts}V / ${ps.amps}A<br>
           <strong>Usable (${Math.round(psDerate*100)}% derate):</strong> ${usableWatts.toFixed(0)}W / ${usableAmps.toFixed(1)}A<br>
           <strong>Load per PS:</strong> ${wattsPerPS.toFixed(1)}W / ${ampsPerPS.toFixed(2)}A
@@ -3906,6 +3943,33 @@ const TIPS = {
       &bull; <strong>LRS-200-5</strong> — 180W / 36A, medium 5V installs.<br>
       &bull; <strong>SE-200-5</strong> — 200W / 40A, similar to LRS-200-5 with different form factor.<br>
       &bull; <strong>RSP-320-5</strong> — 320W / 64A, large 5V installs. Note: 5V at 64A requires very heavy DC wiring (10 AWG or larger).
+    </div>`
+  },
+  psSizingRwu: {
+    title: 'Size PSUs for RWU load (not peak brightness)',
+    body: `<div class="tip-section">
+      <div class="tip-section-head">What this toggle does</div>
+      Normally the calculator sizes PSU count against the brightness-capped peak — i.e. what your
+      wiring and PSUs must survive if a sustained all-white scene fires while your brightness cap
+      is in effect. For a 60%-capped show, that is 60% of full white load.<br><br>
+      When ON, PSU count is sized against the <strong>RWU average</strong> instead
+      (brightness × RWU factor). On a 60% cap with 40% RWU that's 24% of full white, roughly
+      <strong>2.5× fewer PSUs</strong>.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">When to use it</div>
+      &bull; You trust the RWU setting above represents what your show actually averages.<br>
+      &bull; Your sequences are vetted — no stuck all-white moments, no test patterns live, no
+      snow/strobe finales that hold peak for more than a second.<br>
+      &bull; You accept that a sustained all-white moment will cause the PSU to current-limit,
+      pixels to brown out, and in a worst case the PSU to over-temp.<br><br>
+      <strong>Leave OFF</strong> for permanent installs, show-first builds, or when you want the
+      numbers to match industry safety guidance. The default is the industry convention.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">The result card shows both</div>
+      When this is ON, the PSU card shows the RWU-sized count as the primary number and the
+      peak-sized count beside it so you can compare.
     </div>`
   },
   psDerate: {
