@@ -654,6 +654,45 @@
       </div>
     </div>
 
+    <!-- Pixel family + chip + maker (drives mixing warning + chip-specific FPS math) -->
+    <div class="field">
+      <label>Pixel Form Factor <button class="info-btn" onclick="toggleTip(this,'pixelFamily')">i</button></label>
+      <select id="pixelFamily">
+        <option value="bullet" selected>Bullet / square (xConnect, Ray Wu, standard)</option>
+        <option value="seed">Seed / fairy (micro / rice)</option>
+        <option value="pebble">Pebble (round/smooth)</option>
+        <option value="bulb">Bulb / C9 / C7</option>
+        <option value="strip">Strip (COB / linear)</option>
+        <option value="custom">Other / custom</option>
+      </select>
+      <div class="field-hint">What the pixels physically look like. Different families often ship with different chips or timing variants.</div>
+    </div>
+
+    <div class="field advanced-only">
+      <label>Pixel IC / Chip <button class="info-btn" onclick="toggleTip(this,'pixelChip')">i</button></label>
+      <select id="pixelChip">
+        <option value="ws2811" selected>WS2811 (50&micro;s reset, industry default)</option>
+        <option value="ws2812b">WS2812B (50&micro;s reset)</option>
+        <option value="ws2813">WS2813 (backup data, 300&micro;s reset)</option>
+        <option value="ws2815">WS2815 (12V, backup data, 300&micro;s reset)</option>
+        <option value="gs8208">GS8208 (12V, backup data, 80&micro;s reset)</option>
+        <option value="other">Other / unknown (assume 50&micro;s reset)</option>
+      </select>
+      <div class="field-hint">Drives the per-port pixel limit math (reset &micro;s varies). WS2813/2815 ceilings are lower than WS2811 at the same FPS.</div>
+    </div>
+
+    <div class="field advanced-only">
+      <label>Maker / Batch <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(optional)</span> <button class="info-btn" onclick="toggleTip(this,'pixelMaker')">i</button></label>
+      <input type="text" id="pixelMaker" placeholder="e.g. Boscoyo 2024 batch A" maxlength="60">
+      <div class="field-hint">Free text. Show Planning (Phase 2) will warn if one controller port ends up mixing different makers or batches.</div>
+    </div>
+
+    <div style="padding:9px 11px; background:rgba(245,158,11,.06); border-left:3px solid var(--warn); border-radius:0 5px 5px 0; font-size:.74rem; color:var(--muted); line-height:1.55; margin-bottom:12px;">
+      &#9888; <strong>Mixing warning:</strong> each data port should carry <strong>one pixel family + one chip + one maker/batch</strong>.
+      In practice, bullet + seed on the same string &mdash; or Maker A's WS2811 with Maker B's WS2811 &mdash; often fails
+      due to timing / voltage-tolerance drift: pixels flicker, drop out, or run the wrong colour.
+    </div>
+
     <div class="field">
       <label>Number of Pixels <button class="info-btn" onclick="toggleTip(this,'numPixels')">i</button></label>
       <input type="number" id="numPixels" value="500" min="1" max="100000">
@@ -702,19 +741,55 @@
 
     <div class="field">
       <label>Target FPS (data side) <button class="info-btn" onclick="toggleTip(this,'dataFps')">i</button>
-        <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(WS2811 clock ceiling)</span>
+        <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(chip clock ceiling)</span>
       </label>
       <select id="dataFps">
-        <option value="20">20 fps — slow / legacy (1650 px/port)</option>
-        <option value="30">30 fps — ok for mapped video (1100 px/port)</option>
-        <option value="40" selected>40 fps — show default (833 px/port)</option>
-        <option value="60">60 fps — smooth / small props (550 px/port)</option>
-        <option value="80">80 fps — strobes / fast effects (408 px/port)</option>
+        <option value="20">20 fps — slow / legacy</option>
+        <option value="30">30 fps — ok for mapped video</option>
+        <option value="40" selected>40 fps — show default</option>
+        <option value="60">60 fps — smooth / small props</option>
+        <option value="80">80 fps — strobes / fast effects</option>
       </select>
       <div class="field-hint">
-        WS2811 clock budget caps pixels per <strong>data port</strong>. 833 px @ 40 fps is the industry
-        default. Exceed this and your effective FPS drops — a 3000-px prop on one port would
-        clock at ~11 fps instead of 40.
+        Max pixels per <strong>data port</strong> depends on both FPS <em>and</em> the selected chip above (reset &micro;s varies).
+        At WS2811 / WS2812B timing, 40 fps &rarr; 833 px/port; at WS2813 / WS2815, 40 fps &rarr; 574 px/port. Live
+        chip-specific ceiling is shown in Smart Recommendations and on the Strand Map.
+      </div>
+    </div>
+
+    <!-- Signal run from controller to pixel 1 (data integrity) -->
+    <div class="field">
+      <label>Signal run from controller (ft) <button class="info-btn" onclick="toggleTip(this,'sigRunFt')">i</button>
+        <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(data wire before pixel 1)</span>
+      </label>
+      <input type="number" id="sigRunFt" value="0" min="0" max="500" step="1">
+      <div class="field-hint">
+        Length of the <strong>data wire</strong> from the controller output to pixel 1 (not the power wire).
+        Past ~15 ft, single-ended WS2811 data starts to flake &mdash; causes random flicker / dropouts that
+        <em>look exactly</em> like pixel-mixing issues. Advice shown in Smart Recommendations.
+      </div>
+    </div>
+
+    <!-- Optional port-planning overrides -->
+    <div class="field advanced-only">
+      <label>Target ports to use <button class="info-btn" onclick="toggleTip(this,'targetPorts')">i</button>
+        <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(optional override)</span>
+      </label>
+      <input type="number" id="targetPorts" value="" min="1" max="64" step="1" placeholder="auto">
+      <div class="field-hint">
+        Blank = auto-pick the minimum ports required by the FPS cap. Set a value (e.g. 4) to intentionally
+        split this prop across that many controller ports.
+      </div>
+    </div>
+
+    <div class="field advanced-only">
+      <label>Target pixels per port <button class="info-btn" onclick="toggleTip(this,'targetPxPerPort')">i</button>
+        <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(optional override)</span>
+      </label>
+      <input type="number" id="targetPxPerPort" value="" min="1" max="10000" step="10" placeholder="auto">
+      <div class="field-hint">
+        Blank = auto-balance across the chosen port count. Both this and target-ports can be set together
+        &mdash; a fit-check runs and warns if the numbers don't add up or exceed the FPS ceiling.
       </div>
     </div>
 
@@ -814,6 +889,9 @@
       <div style="font-size:.72rem; color:var(--muted); margin-top:4px; line-height:1.55;">
         When off, the tool assumes the pigtail/extension carries the full strand's current (single-port, no injection).
         Turn on to model a real install where injection taps bypass the pigtail.
+        <br><br><strong>Scope:</strong> injection pattern below applies <strong>within each data port</strong>.
+        Every new port is physically a fresh feed from the PSU bus, so the injection count resets at each port boundary.
+        If you're splitting this prop across multiple ports (see <em>target ports</em> above), each port runs this same pattern independently.
       </div>
 
       <div id="injModelFields" style="display:none; margin-top:10px; padding-top:10px; border-top:1px dashed var(--border);">
@@ -832,12 +910,12 @@
         </div>
 
         <div class="field" id="injModelFirstWrap" style="margin-bottom:10px;">
-          <label>Pixels before first injection <button class="info-btn" onclick="toggleTip(this,'injModelFirst')">i</button></label>
+          <label>Pixels before first injection <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(within each port)</span> <button class="info-btn" onclick="toggleTip(this,'injModelFirst')">i</button></label>
           <input type="number" id="injModelFirst" value="100" min="1" step="10">
         </div>
 
         <div class="field" id="injModelSpacingWrap" style="margin-bottom:10px;">
-          <label>Injection spacing (pixels between taps) <button class="info-btn" onclick="toggleTip(this,'injModelSpacing')">i</button></label>
+          <label>Injection spacing <span style="font-size:.72rem; color:var(--muted); font-weight:400;">(pixels between taps, within each port)</span> <button class="info-btn" onclick="toggleTip(this,'injModelSpacing')">i</button></label>
           <input type="number" id="injModelSpacing" value="100" min="10" step="10">
         </div>
 
@@ -2049,6 +2127,21 @@ async function copyBuildLink(btn) {
   setTimeout(() => { btn.innerHTML = orig; btn.disabled = false; }, 1800);
 }
 
+// ── Pixel chip timing table ──────────────────────────────────────────────
+// Drives the per-port pixel limit at the chosen FPS. pixelUs is the per-pixel
+// clock cost; resetUs is the inter-frame gap. Both in µs.
+//   maxPixelsAtFps = floor((1_000_000 / fps − resetUs) / pixelUs)
+// Only well-documented defaults are included — "other" is a safe assumption
+// matching WS2811.
+const PIXEL_CHIPS = {
+  ws2811:  { label: 'WS2811',  pixelUs: 30, resetUs: 50  },
+  ws2812b: { label: 'WS2812B', pixelUs: 30, resetUs: 50  },
+  ws2813:  { label: 'WS2813',  pixelUs: 30, resetUs: 300 },
+  ws2815:  { label: 'WS2815',  pixelUs: 30, resetUs: 300 },
+  gs8208:  { label: 'GS8208',  pixelUs: 30, resetUs: 80  },
+  other:   { label: 'Other',   pixelUs: 30, resetUs: 50  }
+};
+
 // ── Saved strings registry (Phase 1 of Show Planning tab groundwork) ───────
 // localStorage-backed registry of completed single-string builds that the
 // user has "saved for Show Planning". The Show Planning tab (Phase 2) will
@@ -2760,29 +2853,39 @@ function buildStrandMapSvg(d) {
     }
   }
 
-  // ── FPS ceiling + port-split dividers (data-side overlay) ──
-  // Draws a red dashed vertical line at the WS2811 clock ceiling, plus
-  // purple dashed dividers every maxPixelsAtFps pixels showing where the
-  // prop must be chopped into a new controller port to meet target FPS.
+  // ── FPS ceiling line (red dashed) — the chip/clock hard limit ──
+  // Independent of the user's port plan; always drawn when their total
+  // pixels exceed the single-port ceiling at the chosen FPS + chip.
   if (d.fpsLimited && d.maxPixelsAtFps > 0 && d.maxPixelsAtFps < d.numPixels) {
     const xFps = pxToX(d.maxPixelsAtFps);
     s += `
     <line class="sm-fps-line" x1="${xFps}" y1="${yStrandTop - 48}" x2="${xFps}" y2="${yStrandBot + 42}"/>
-    <text class="sm-fps-label" x="${xFps}" y="${yStrandTop - 52}" text-anchor="middle">&#9888; FPS ceiling @ ${d.fps}fps = ${d.maxPixelsAtFps.toLocaleString()} px</text>`;
+    <text class="sm-fps-label" x="${xFps}" y="${yStrandTop - 52}" text-anchor="middle">&#9888; ${d.pixelChipLabel || 'chip'} ceiling @ ${d.fps}fps = ${d.maxPixelsAtFps.toLocaleString()} px/port</text>`;
+  }
 
-    // Additional port-split markers for the chunks beyond the first
-    for (let k = 2; k <= d.portsNeeded && k <= 12; k++) {
-      const splitPx = k * d.maxPixelsAtFps;
+  // ── Port-plan dividers (purple dashed) — follow user's actual plan ──
+  // Dividers mark where each controller port ends, using the resolved
+  // port plan (auto or user-overridden). Each boundary is a fresh PSU
+  // feed → injection pattern restarts at each boundary (noted in the caption).
+  if (d.portsUsed > 1 && d.pxPerPort > 0) {
+    for (let k = 1; k < d.portsUsed && k <= 15; k++) {
+      const splitPx = k * d.pxPerPort;
       if (splitPx >= d.numPixels) break;
       const xSplit = pxToX(splitPx);
       s += `
     <line class="sm-port-div" x1="${xSplit}" y1="${yStrandTop - 42}" x2="${xSplit}" y2="${yStrandBot + 38}"/>
-    <text class="sm-port-label" x="${xSplit}" y="${yStrandTop - 46}" text-anchor="middle">port ${k + 1} start</text>`;
+    <text class="sm-port-label" x="${xSplit}" y="${yStrandTop - 46}" text-anchor="middle">port ${k + 1} start &rarr;</text>`;
     }
 
-    // Caption under the strand showing the port split
+    // Plan caption under the strand — reflects auto vs user mode
+    const planTag = d.portPlanMode === 'auto' ? 'auto-plan' : 'your plan';
     s += `
-    <text class="sm-port-label" x="${(xStrandStart + xStrandEnd)/2}" y="${yStrandBot + 50}" text-anchor="middle">&rarr; needs ${d.portsNeeded} controller ports at ${d.fps} fps (each ≤ ${d.maxPixelsAtFps.toLocaleString()} px)</text>`;
+    <text class="sm-port-label" x="${(xStrandStart + xStrandEnd)/2}" y="${yStrandBot + 50}" text-anchor="middle">&rarr; ${planTag}: ${d.portsUsed} ports &times; ~${d.pxPerPort.toLocaleString()} px each at ${d.fps} fps</text>
+    <text class="sm-port-label" x="${(xStrandStart + xStrandEnd)/2}" y="${yStrandBot + 65}" text-anchor="middle" style="font-style:italic; opacity:.75;">each port = fresh PSU feed; injection pattern restarts at each boundary</text>`;
+  } else if (d.fpsLimited) {
+    // Single port intended but math says it won't fit — nudge them
+    s += `
+    <text class="sm-port-label" x="${(xStrandStart + xStrandEnd)/2}" y="${yStrandBot + 50}" text-anchor="middle">&rarr; current plan runs on 1 port but ${d.pixelChipLabel || 'chip'} needs &ge; ${d.portsNeeded} at ${d.fps} fps</text>`;
   }
 
   s += `</svg>`;
@@ -2799,7 +2902,8 @@ function buildStrandMapLegend(d) {
     <span><span class="sm-lg-line peak"></span>Peak-white recommended taps</span>
     <span><span class="sm-lg-line rwu"></span>RWU-recommended taps (${Math.round(d.rwuFactor*100)}%)</span>
     <span><span class="sm-lg-line noinj"></span>Single feed covers (≤ ${d.pixPerSegRwu || '—'} px @ RWU)</span>
-    ${d.fpsLimited ? `<span><span class="sm-lg-line fps"></span>FPS data ceiling</span>` : ''}
+    ${d.fpsLimited ? `<span><span class="sm-lg-line fps"></span>Chip FPS ceiling</span>` : ''}
+    ${d.portsUsed > 1 ? `<span><span class="sm-lg-line fps" style="border-color:#c084fc; background:#c084fc;"></span>Port boundary (new PSU feed, injection resets)</span>` : ''}
   </div>`;
 }
 
@@ -2811,19 +2915,65 @@ function buildStrandMapLegend(d) {
 // the math supports — not to override their design, just surface the delta.
 function buildStrandMapRecos(d) {
   const recos = [];
+  const chipName = d.pixelChipLabel || 'WS2811';
 
-  // Data-side FPS ceiling — surfaced regardless of injection-modelling state
-  // because it's a controller constraint that applies to every single-port build.
-  if (d.fpsLimited) {
+  // Signal-run-distance warning — the "pixels won't play nice" red herring.
+  // Past ~15 ft the single-ended TTL signal degrades enough to flicker/drop
+  // pixels in ways that look exactly like chip mixing.
+  if (d.sigRunFt > 25) {
     recos.push({
       tag: 'peak',
-      text: `&#9888; <strong>Data side: needs ${d.portsNeeded} controller ports at ${d.fps} fps</strong>. WS2811's serial clock can only push <strong>${d.maxPixelsAtFps.toLocaleString()} px/port</strong> at ${d.fps} fps — running all ${d.numPixels.toLocaleString()} pixels on one port would drop effective FPS to ~${Math.round(1e6/(50 + 30*d.numPixels))}fps and effects would look like a slideshow. The red dashed line + purple dividers on the strand map show where each port's budget ends.`
+      text: `&#9888; <strong>Signal run from controller is ${d.sigRunFt} ft</strong> &mdash; past ~25 ft a single-ended ${chipName} data wire is reliably flaky without help. Add a <strong>null pixel at the controller</strong> (cheapest fix), an inline <strong>signal booster</strong>, or switch to <strong>differential-data pixels</strong> (WS2813/2815/GS8208 with backup data). Symptoms if left: random flicker, dropouts, wrong colours &mdash; <em>looks exactly like</em> mixing different pixels.`
+    });
+  } else if (d.sigRunFt > 15) {
+    recos.push({
+      tag: 'tip',
+      text: `&#9888; <strong>Signal run from controller is ${d.sigRunFt} ft</strong> &mdash; borderline for single-ended ${chipName} data. A <strong>null pixel at the controller</strong> is cheap insurance and pays for itself the first time you avoid a flicker-chasing night. Over 25 ft consider a signal booster or differential-data pixels.`
+    });
+  }
+
+  // Data-side FPS ceiling — chip-aware now. Surfaced regardless of injection
+  // modelling because it's a controller constraint for every build.
+  if (d.fpsLimited) {
+    const t = d.pixelChipTiming || { pixelUs: 30, resetUs: 50 };
+    const slideshowFps = Math.max(1, Math.round(1e6 / (t.resetUs + t.pixelUs * d.numPixels)));
+    recos.push({
+      tag: 'peak',
+      text: `&#9888; <strong>Data side: ${chipName} tops out at ${d.maxPixelsAtFps.toLocaleString()} px/port at ${d.fps} fps</strong>. Running all ${d.numPixels.toLocaleString()} pixels on one port would drop effective FPS to ~${slideshowFps} &mdash; effects would look like a slideshow. The red dashed line on the strand map is the chip ceiling; purple dividers show your port plan.`
     });
   } else if (d.maxPixelsAtFps > 0) {
     const headroomPct = Math.max(0, Math.round((d.maxPixelsAtFps - d.numPixels) / d.maxPixelsAtFps * 100));
     recos.push({
       tag: 'rwu',
-      text: `&#9989; <strong>Data side: fits in one port.</strong> ${d.numPixels.toLocaleString()} px clocks comfortably at ${d.fps} fps (ceiling ${d.maxPixelsAtFps.toLocaleString()} px/port).${headroomPct > 0 ? ' ' + headroomPct + '% headroom remaining.' : ''}`
+      text: `&#9989; <strong>Data side: fits in one port.</strong> ${d.numPixels.toLocaleString()} px clocks comfortably on ${chipName} at ${d.fps} fps (ceiling ${d.maxPixelsAtFps.toLocaleString()} px/port).${headroomPct > 0 ? ' ' + headroomPct + '% headroom remaining.' : ''}`
+    });
+  }
+
+  // Port plan validation — user set overrides, fit-check and nudge
+  if (d.portPlanMode !== 'auto') {
+    if (!d.portPlanFitsFps) {
+      recos.push({
+        tag: 'peak',
+        text: `&#9888; <strong>Port plan exceeds chip ceiling.</strong> Your plan: ${d.portsUsed} ports &times; ${d.pxPerPort.toLocaleString()} px each. But ${chipName} tops out at ${d.maxPixelsAtFps.toLocaleString()} px/port at ${d.fps} fps &mdash; bump to <strong>&ge; ${Math.ceil(d.numPixels / d.maxPixelsAtFps)} ports</strong> or lower px-per-port to &le; ${d.maxPixelsAtFps.toLocaleString()}.`
+      });
+    } else if (!d.portPlanFitsTotal) {
+      const shortBy = d.numPixels - (d.portsUsed * d.pxPerPort);
+      recos.push({
+        tag: 'peak',
+        text: `&#9888; <strong>Port plan under-covers.</strong> ${d.portsUsed} ports &times; ${d.pxPerPort.toLocaleString()} px = ${(d.portsUsed * d.pxPerPort).toLocaleString()} slots, but you have ${d.numPixels.toLocaleString()} px &mdash; <strong>short by ${shortBy.toLocaleString()} px</strong>. Add a port or raise px-per-port.`
+      });
+    } else {
+      const headroom = d.portsUsed * d.pxPerPort - d.numPixels;
+      const perPortHeadroom = d.maxPixelsAtFps - d.pxPerPort;
+      recos.push({
+        tag: 'rwu',
+        text: `&#9989; <strong>Your port plan works:</strong> ${d.portsUsed} ports &times; ${d.pxPerPort.toLocaleString()} px covers ${d.numPixels.toLocaleString()} px with ${headroom.toLocaleString()} slot${headroom!==1?'s':''} spare. Each port has ${perPortHeadroom.toLocaleString()} px headroom under the ${chipName} ceiling (${Math.round(perPortHeadroom/d.maxPixelsAtFps*100)}%).`
+      });
+    }
+  } else if (d.portsUsed > 1) {
+    recos.push({
+      tag: 'tip',
+      text: `&#9989; <strong>Auto port plan:</strong> ${d.portsUsed} ports &times; ~${d.pxPerPort.toLocaleString()} px each at ${d.fps} fps (minimum to stay under the ${chipName} ceiling). Override in the sidebar if you want a different split for cleaner physical layout.`
     });
   }
 
@@ -3128,15 +3278,59 @@ function calculate() {
         return count;
       })();
 
-  // ── Data-side math: WS2811 clock ceiling per port ─────────────────────────
-  // WS2811 serial clock: ~30 µs/pixel + ~50 µs reset gap between frames.
-  // max px/port = floor((1,000,000/fps − 50) / 30)
-  // e.g. 40 fps → 833, 60 fps → 550. Independent of voltage/power — this is
-  // the controller's silicon-level limit regardless of how good the wiring is.
+  // ── Pixel family / chip / maker (for mixing warning + chip-aware FPS math) ─
+  const pixelFamily = v('pixelFamily') || 'bullet';
+  const pixelChipKey = v('pixelChip') || 'ws2811';
+  const pixelChip = PIXEL_CHIPS[pixelChipKey] || PIXEL_CHIPS.ws2811;
+  const pixelMaker = (v('pixelMaker') || '').trim();
+
+  // ── Data-side math: chip-specific clock ceiling per port ──────────────────
+  // Each chip's reset gap differs (50µs on WS2811/2812B, 300µs on WS2813/2815,
+  // 80µs on GS8208). Table in PIXEL_CHIPS. Independent of voltage/power —
+  // controller silicon limit regardless of how good the wiring is.
+  //   max px/port = floor((1,000,000/fps − chipResetUs) / chipPixelUs)
   const fps = Math.max(1, vn('dataFps') || 40);
-  const maxPixelsAtFps = Math.max(1, Math.floor((1e6/fps - 50) / 30));
-  const portsNeeded = Math.max(1, Math.ceil(numPixels / maxPixelsAtFps));
-  const fpsLimited = numPixels > maxPixelsAtFps;
+  const maxPixelsAtFps = Math.max(1, Math.floor((1e6/fps - pixelChip.resetUs) / pixelChip.pixelUs));
+
+  // ── Signal run from controller to pixel 1 (data-wire length) ──────────────
+  // Not the power wire — the actual signal pair length. Single-ended TTL
+  // degrades past ~15 ft; past ~25 ft it's reliably flaky.
+  const sigRunFt = Math.max(0, vn('sigRunFt') || 0);
+  const sigRunWarn = sigRunFt > 25 ? 'critical'
+                   : sigRunFt > 15 ? 'caution'
+                   : 'ok';
+
+  // ── Port planning (optional user overrides) ───────────────────────────────
+  // Resolution priority:
+  //   both set → respect both, fit-check against FPS cap and total pixels
+  //   only ports set → derive pxPerPort = ceil(numPixels / ports)
+  //   only pxPerPort set → derive ports = ceil(numPixels / pxPerPort)
+  //   neither → auto: minimum ports from FPS cap, balanced split
+  const userPorts     = Math.max(0, Math.floor(vn('targetPorts') || 0));
+  const userPxPerPort = Math.max(0, Math.floor(vn('targetPxPerPort') || 0));
+  const minPortsFromFps = Math.max(1, Math.ceil(numPixels / maxPixelsAtFps));
+  let portsUsed, pxPerPort, portPlanMode;
+  if (userPorts > 0 && userPxPerPort > 0) {
+    portsUsed = userPorts;
+    pxPerPort = userPxPerPort;
+    portPlanMode = 'user-both';
+  } else if (userPorts > 0) {
+    portsUsed = userPorts;
+    pxPerPort = Math.ceil(numPixels / portsUsed);
+    portPlanMode = 'user-ports';
+  } else if (userPxPerPort > 0) {
+    pxPerPort = userPxPerPort;
+    portsUsed = Math.max(1, Math.ceil(numPixels / pxPerPort));
+    portPlanMode = 'user-pxPerPort';
+  } else {
+    portsUsed = minPortsFromFps;
+    pxPerPort = Math.ceil(numPixels / portsUsed);
+    portPlanMode = 'auto';
+  }
+  const portPlanFitsFps   = pxPerPort <= maxPixelsAtFps;
+  const portPlanFitsTotal = portsUsed * pxPerPort >= numPixels;
+  const portsNeeded = minPortsFromFps;                 // minimum required by FPS cap
+  const fpsLimited  = numPixels > maxPixelsAtFps;       // still useful as a boolean flag
 
   // ── Build voltage-drop chart data (injection segment, starting at vAtStrip) ──
   // Shows voltage at the farthest pixel as segment length increases,
@@ -3432,7 +3626,12 @@ function calculate() {
     fps, maxPixelsAtFps, portsNeeded, fpsLimited,
     pixPerSegPeak: pixPerSeg, pixPerSegRwu,
     injModelOn, injModelPattern,
-    savedCalcVersion: 1
+    // Phase-2 mixing-detection fields:
+    pixelFamily, pixelChip: pixelChipKey, pixelChipLabel: pixelChip.label,
+    pixelMaker,
+    sigRunFt, sigRunWarn,
+    portsUsed, pxPerPort, portPlanMode, portPlanFitsFps, portPlanFitsTotal,
+    savedCalcVersion: 2
   };
 
   document.getElementById('results').innerHTML = `
@@ -3490,9 +3689,11 @@ function calculate() {
             mainFeedAmps, rwuMainFeedAmps, rwuFactor,
             injModelOn, injModelPattern, injModelFirst, injModelSpacing, injModelLen, injGauge,
             pixPerSegPeak: pixPerSeg, pixPerSegRwu,
-            fps, maxPixelsAtFps, portsNeeded, fpsLimited
+            fps, maxPixelsAtFps, portsNeeded, fpsLimited,
+            portsUsed, pxPerPort, portPlanMode,
+            pixelChipLabel: pixelChip.label
           })}
-          ${buildStrandMapLegend({ injModelOn, rwuFactor, fpsLimited, pixPerSegRwu })}
+          ${buildStrandMapLegend({ injModelOn, rwuFactor, fpsLimited, pixPerSegRwu, portsUsed })}
         </div>
         ${(() => {
           const recos = buildStrandMapRecos({
@@ -3500,7 +3701,10 @@ function calculate() {
             numPixels, pixPerSegPeak: pixPerSeg, pixPerSegRwu,
             numInjPointsUser, numInjPointsPeak, numInjPointsRwu,
             rwuFactor, vBudgetStrip, VOLTS, minV,
-            fps, maxPixelsAtFps, portsNeeded, fpsLimited
+            fps, maxPixelsAtFps, portsNeeded, fpsLimited,
+            pixelFamily, pixelChipLabel: pixelChip.label, pixelChipTiming: pixelChip, pixelMaker,
+            sigRunFt, sigRunWarn,
+            portsUsed, pxPerPort, portPlanMode, portPlanFitsFps, portPlanFitsTotal, userPorts, userPxPerPort
           });
           if (recos.length === 0) return '';
           return `<div class="sm-reco">
@@ -3965,31 +4169,147 @@ const TIPS = {
       reference column, not as a safety driver.
     </div>`
   },
+  pixelFamily: {
+    title: 'Pixel Form Factor',
+    body: `<div class="tip-section">
+      <div class="tip-section-head">What this is</div>
+      The physical shape of your pixels: bullet, seed, pebble, bulb, strip, custom. Doesn't change
+      the power math &mdash; same wattage-per-pixel can live in any shell.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Why we ask</div>
+      Different families are almost always built around different <em>batches</em> of chips, sometimes
+      different chips entirely (seed = tiny PCB, often WS2812B; bullet = standard WS2811 or 2812B).
+      Mixing families on one data port is the #1 "my pixels won't play nice" cause after signal distance.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Show Planning</div>
+      Phase 2's Show Planning tab will flag any single controller port that ends up with more than
+      one family on it, based on what you pick here when saving a string.
+    </div>`
+  },
+  pixelChip: {
+    title: 'Pixel IC / Chip',
+    body: `<div class="tip-section">
+      <div class="tip-section-head">What this is</div>
+      The driver chip inside each pixel. Common choices on Christmas pixels: WS2811 (classic 12V/5V,
+      industry default), WS2812B (5V, native serial), WS2813 (backup data line, 300&micro;s reset),
+      WS2815 (12V + backup data, 300&micro;s reset), GS8208 (12V + backup, 80&micro;s reset).
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Why it matters for the math</div>
+      The <strong>reset gap</strong> between data frames varies by chip. WS2811/2812B use ~50&micro;s; WS2813/2815
+      use ~300&micro;s. At 40 fps that's 833 px/port on WS2811 vs 574 px/port on WS2815 &mdash; same math, different
+      constant. The tool picks the right reset for whichever chip you select.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Mixing warning</div>
+      Two different chips on the same data port is the fastest way to flicker &mdash; even "WS2811 from
+      Maker A" and "WS2811 from Maker B" can have different silicon tolerances. One chip + one maker
+      per port is the rule.
+    </div>`
+  },
+  pixelMaker: {
+    title: 'Maker / Batch (optional)',
+    body: `<div class="tip-section">
+      <div class="tip-section-head">What this is</div>
+      A free-text label for who made these pixels and ideally which batch / order. Examples:
+      "Boscoyo 2024 batch A", "Wally Tang Dec 2024", "Ray Wu bullets Oct 2023".
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Why we ask</div>
+      Timing and voltage tolerances drift batch-to-batch, even from the same maker. Two props from
+      different batches on one port can misbehave in ways that look like bad soldering or data noise.
+      Labeling here lets the Show Planning tab warn before you wire it that way.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Not required</div>
+      Leave blank if you don't care to track batches &mdash; the rest of the math still works.
+    </div>`
+  },
   dataFps: {
-    title: 'Target FPS — WS2811 data clock ceiling',
+    title: 'Target FPS — chip data clock ceiling',
     body: `<div class="tip-section">
       <div class="tip-section-head">The math</div>
-      WS2811 pixels clock serial data at ~30 µs per pixel, plus a ~50 µs reset gap between frames.
-      Max pixels per data port = <strong>floor((1,000,000 / fps − 50) / 30)</strong>.<br><br>
-      &bull; 20 fps → 1650 px<br>
-      &bull; 30 fps → 1100 px<br>
-      &bull; 40 fps → 833 px <em>(industry default)</em><br>
-      &bull; 60 fps → 550 px<br>
-      &bull; 80 fps → 408 px
+      Serial-addressable pixels clock at ~30&micro;s per pixel plus a chip-specific reset gap between frames.
+      Max pixels per data port = <strong>floor((1,000,000 / fps &minus; resetUs) / 30)</strong>.<br><br>
+      <strong>At 40 fps:</strong><br>
+      &bull; WS2811 / WS2812B (50&micro;s reset) &rarr; <strong>833 px/port</strong> <em>(industry default)</em><br>
+      &bull; GS8208 (80&micro;s reset) &rarr; <strong>832 px/port</strong><br>
+      &bull; WS2813 / WS2815 (300&micro;s reset) &rarr; <strong>574 px/port</strong>
     </div>
     <div class="tip-section">
       <div class="tip-section-head">Why it matters</div>
       This is <strong>data-side</strong>, separate from power. A string that's electrically fine at
-      3000 pixels on one port will still fail as a show because the controller physically can't
-      clock 3000 WS2811 pixels at 40 fps — effective frame rate drops to ~11 fps and effects look like
-      a slideshow. The Strand Map below draws a red ceiling line at this limit and the Build
-      Interpretation will suggest splitting onto multiple controller ports when a prop exceeds it.
+      3000 pixels on one port will still fail as a show because the controller physically can't clock
+      that many pixels at the target FPS &mdash; effective frame rate drops and effects look like a slideshow.
+      The Strand Map draws a red ceiling line at this limit and recommends splitting across ports.
     </div>
     <div class="tip-section">
       <div class="tip-section-head">What FPS to pick</div>
-      <strong>40 fps</strong> is a safe default for most shows. Pick <strong>60 fps</strong> if you
-      run strobes, fast chases or synced-to-audio effects where 40 fps starts to look choppy. Only
-      drop to 20 fps if you're on a legacy controller that can't keep up at 40.
+      <strong>40 fps</strong> is a safe default for most shows. Pick <strong>60 fps</strong> for strobes,
+      fast chases, or synced-to-audio effects where 40 starts to look choppy. Only drop to 20 fps if you're
+      on a legacy controller that can't keep up.
+    </div>`
+  },
+  sigRunFt: {
+    title: 'Signal run from controller (data wire before pixel 1)',
+    body: `<div class="tip-section">
+      <div class="tip-section-head">What this is</div>
+      The length of the <strong>data wire</strong> (not the power wire) from your controller output to
+      the first pixel on the string. Only the signal pair matters here &mdash; the power run can be anything.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Why it matters</div>
+      Single-ended WS2811-family data is a ~5V TTL square wave with no error correction. Past ~15 ft of
+      un-boosted run, the signal's rise/fall edges degrade enough that pixels start mis-reading the bits
+      coming in. Symptoms: random flicker, dropouts, wrong colours &mdash; <em>exactly</em> what mixing pixels
+      looks like. Many "my pixels don't play together" complaints are actually this.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Fixes if you're long</div>
+      &bull; <strong>Null pixel at the controller</strong> &mdash; a sacrificial pixel at the controller end
+      regenerates the signal; cheap and effective.<br>
+      &bull; <strong>Signal booster / amplifier</strong> &mdash; a dedicated inline booster module (e.g. SPI
+      amplifier) for longer runs.<br>
+      &bull; <strong>Differential-data pixels</strong> &mdash; WS2813 / WS2815 / GS8208 have a backup data
+      line that survives longer runs if wired up at both ends.
+    </div>`
+  },
+  targetPorts: {
+    title: 'Target ports to use (optional)',
+    body: `<div class="tip-section">
+      <div class="tip-section-head">What this is</div>
+      How many controller ports you want to intentionally split this prop across. Blank = auto-pick
+      the minimum needed to stay under the FPS pixel-per-port ceiling.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">When to override auto</div>
+      Set a value when you <em>want</em> extra headroom (e.g. 4 ports for a 3000-px pole even though the
+      FPS cap only requires 4 &mdash; this is the same number, just confirmed). Or set higher than minimum to
+      run each port well below its ceiling for safety margin (e.g. 6 ports of 500 px instead of 4 of 750).
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Interaction with pixels-per-port</div>
+      If both fields are set, the tool respects both and validates the fit (ports &times; px-per-port must
+      cover the total pixels and each port must stay under the FPS ceiling).
+    </div>`
+  },
+  targetPxPerPort: {
+    title: 'Target pixels per port (optional)',
+    body: `<div class="tip-section">
+      <div class="tip-section-head">What this is</div>
+      How many pixels you want on each controller port. Blank = auto-balance across the chosen port count.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">When to override auto</div>
+      Set a value to run each port at a specific size regardless of what the minimum would be &mdash; e.g. 500
+      px/port for easy mental math, or 750 for a safety margin under the 833 @ 40 fps cap.
+    </div>
+    <div class="tip-section">
+      <div class="tip-section-head">Note on physical injection</div>
+      Each port is a fresh feed from the PSU. The injection pattern (below, if modelled) applies
+      <strong>within each port</strong> &mdash; the pixel count between taps resets at every port boundary.
     </div>`
   },
   rwuFactor: {
