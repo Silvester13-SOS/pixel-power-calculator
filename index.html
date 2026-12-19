@@ -2023,7 +2023,17 @@ function _collectSidebarState() {
 
 function _applySidebarState(state) {
   _allSidebarFields().forEach(el => {
-    if (Object.prototype.hasOwnProperty.call(state, el.id)) _applyValue(el, state[el.id]);
+    if (Object.prototype.hasOwnProperty.call(state, el.id)) {
+      _applyValue(el, state[el.id]);
+      // Range inputs have a separate display label (slider-val) wired up via
+      // 'input' event listeners. Setting .value programmatically does not
+      // fire that event, so the label would otherwise stay stuck on whatever
+      // the HTML initial text was (or the previous session's last update)
+      // while the thumb moves to the new value. Dispatch explicitly.
+      if (el.type === 'range') {
+        try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+      }
+    }
   });
 }
 
@@ -2385,7 +2395,14 @@ function resetTabDefaults(tabKey) {
   const sidebar = sidebars[idx];
   if (!sidebar) return;
 
-  _sidebarFields(sidebar).forEach(el => _applyValue(el, _defaultOf(el)));
+  _sidebarFields(sidebar).forEach(el => {
+    _applyValue(el, _defaultOf(el));
+    // Range sliders rely on the 'input' event to update their display label;
+    // setting .value alone does not fire it, so do it explicitly here.
+    if (el.type === 'range') {
+      try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+    }
+  });
 
   // Re-fire the handlers that update dependent UI (hidden fields, derived state).
   try {
@@ -2466,6 +2483,18 @@ window.addEventListener('DOMContentLoaded', () => {
   // hash-loaded links _applyPayload has already switched to the shared tab,
   // so _calculateActiveTab() targets the right results pane.
   _calculateActiveTab();
+});
+
+// Browsers restore range-input values from bfcache (back/forward navigation,
+// tab restore) without firing 'input' events. That leaves the slider-val
+// display labels stuck on whatever the HTML initial text was while the
+// thumbs sit at restored positions. Re-fire 'input' on range inputs when
+// the page is persisted-restored.
+window.addEventListener('pageshow', (ev) => {
+  if (!ev.persisted) return;
+  document.querySelectorAll('.sidebar input[type="range"]').forEach(el => {
+    try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+  });
 });
 
 // If the browser reuses an existing tab when a build link is clicked from
