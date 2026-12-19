@@ -2396,13 +2396,14 @@ function buildDcDiagramSvg(d) {
     <text class="vd-sub" x="${xPSU + wPSU/2}" y="${yMain + 64}" text-anchor="middle">${d.mainFeedAmps.toFixed(2)}A peak</text>
     <text class="vd-rwu" x="${xPSU + wPSU/2}" y="${yMain + 82}" text-anchor="middle">${d.rwuMainFeedAmps.toFixed(2)}A RWU</text>`;
 
-  // Pigtail segment
+  // Pigtail segment — 18 AWG xConnect pigtails are the only option sold and
+  // routinely exceed their 7A continuous rating on real builds. Don't color
+  // the diagram wire red for this; it's an industry reality, not a build fault.
   if (d.pigtailOn) {
     const xMid = (xWireStart + xPigEnd) / 2;
-    const ok = d.pigtailOk;
     s += `
-    <line class="vd-wire" x1="${xWireStart}" y1="${yWire}" x2="${xPigEnd}" y2="${yWire}" ${ok ? '' : 'stroke="var(--danger)"'}/>
-    <text class="vd-title" x="${xMid}" y="${yWire - 22}" text-anchor="middle">Pigtail ${ok ? '' : '⚠'}</text>
+    <line class="vd-wire" x1="${xWireStart}" y1="${yWire}" x2="${xPigEnd}" y2="${yWire}"/>
+    <text class="vd-title" x="${xMid}" y="${yWire - 22}" text-anchor="middle">Pigtail</text>
     <text class="vd-sub"   x="${xMid}" y="${yWire - 7}" text-anchor="middle">${esc(d.pigtailGauge)} AWG · ${d.pigtailLen} ft</text>
     <text class="vd-drop"  x="${xMid}" y="${yWire + 22}" text-anchor="middle">−${d.vdropPigtail.toFixed(3)}V</text>
     <text class="vd-rwu"   x="${xMid}" y="${yWire + 38}" text-anchor="middle">−${d.rwuVdropPigtail.toFixed(3)}V RWU</text>`;
@@ -2912,9 +2913,11 @@ function calculate() {
   const extBadge = extOk
     ? `<span class="badge badge-ok">OK</span>`
     : `<span class="badge badge-danger">OVERLOADED — increase gauge</span>`;
+  // Pigtail is 18 AWG industry xConnect — exceeding 7A continuous is expected
+  // on real builds, so no loud OVERLOADED badge. A tiny note hints at it.
   const pigtailBadge = !pigtailOn ? '' : pigtailOk
     ? `<span class="badge badge-ok">OK</span>`
-    : `<span class="badge badge-danger">OVERLOADED</span>`;
+    : `<span style="font-size:.68rem; color:var(--muted); margin-left:4px;">*18 AWG — see note</span>`;
 
   const circuitTable = (() => {
     let rows = '';
@@ -3091,14 +3094,10 @@ function calculate() {
     t: `Extension run is long (${extLen} ft)`,
     b: `DC distribution over long runs is where voltage disappears. Consider relocating the PSU closer to the prop if feasible.`
   });
-  if (!pigtailOk) cautions.push({
-    t: `<span style="color:var(--danger)">Pigtail over its continuous ampacity rating (${pigtailGauge} AWG carrying ${mainFeedAmps.toFixed(1)}A, rated ${WIRE_AMP[pigtailGauge]}A)</span>`,
-    b: `<span style="color:var(--danger)">This does <strong>not</strong> fail the build — essentially every real install using an industry 18 AWG xConnect pigtail exceeds its 7A rating, since the pigtail is the same (or heavier) gauge as the pixel strand it feeds.</span> The 7A figure is a conservative <em>sustained</em> rating; short pigtails (~1–2 ft) handling intermittent show load are the industry norm. Treat this as a reminder that the pigtail is not rated for continuous long-duration current at this level — keep it short, keep it ventilated, and if peak load is well above the rating, shorten what this port drives, inject sooner, or split across multiple ports.`
-  });
-  if (pigtailOn && pigtailOk && mainFeedAmps > WIRE_AMP[pigtailGauge] * 0.9 && mainFeedAmps <= WIRE_AMP[pigtailGauge]) cautions.push({
-    t: `Pigtail near its ampacity limit (${mainFeedAmps.toFixed(1)}A on ${pigtailGauge} AWG ${WIRE_AMP[pigtailGauge]}A)`,
-    b: `Within 10% of max. Any sequence that pushes harder than modeled — or a warmer install location — moves this into overload territory.`
-  });
+  // Pigtail over its 7A rating is a reality of every real install using an
+  // industry 18 AWG xConnect pigtail (no larger gauge pigtails are sold), so
+  // it is NOT surfaced in the cautions section. A small footnote under the DC
+  // Feed Chain card covers it instead — see line below.
 
   // Wins — positive feedback on things the user got right.
   if (vBudgetStrip > 0 && totalBudget > 0 && rwuVBudgetStrip > totalBudget * 0.5) wins.push({
@@ -3288,7 +3287,7 @@ function calculate() {
         </div>
       </div>
 
-      <div class="card ${extOk && pigtailOk && injCableOk ? 'ok' : 'danger'}">
+      <div class="card ${extOk && injCableOk ? 'ok' : 'danger'}">
         <div class="card-title">DC Feed Chain &mdash; PS to First Pixel ${extBadge}</div>
         <div class="card-value">${vAtStrip.toFixed(2)}V</div>
         <div class="card-unit">Voltage arriving at pixel 1 (after external wiring losses)</div>
@@ -3303,6 +3302,7 @@ function calculate() {
               ? `Pigtail &nbsp;(${pigtailGauge} AWG, ${pigtailLen} ft): &minus;${vdropPigtail.toFixed(3)}V &nbsp;[${totalBudget > 0 ? ((vdropPigtail/totalBudget)*100).toFixed(0) : '—'}% of budget] ${pigtailBadge}<br>`
               : `<span style="color:var(--muted)">Pigtail: not included</span><br>`}
             Extension (${extGauge} AWG, ${extLen} ft): &minus;${vdropExtension.toFixed(3)}V &nbsp;[${totalBudget > 0 ? ((vdropExtension/totalBudget)*100).toFixed(0) : '—'}% of budget] ${extBadge}
+            ${pigtailOn && !pigtailOk ? `<br><span style="font-size:.7rem; color:var(--muted); font-style:italic;">* Pigtail is 18 AWG xConnect (industry standard — no larger gauge sold). At real-world show loads these commonly exceed the 7A sustained rating; keep pigtails short and this is a non-issue in practice.</span>` : ''}
           </div>
           <div style="margin:5px 0 5px 8px; padding:6px 10px; background:rgba(34,197,94,.06); border-left:2px solid var(--ok); border-radius:0 5px 5px 0; font-size:.76rem; line-height:1.85;">
             <span style="color:var(--ok); font-weight:700;">&#9654; RWU est. (${Math.round(rwuFactor*100)}%):</span>
@@ -4909,8 +4909,8 @@ function _calculateController() {
     </td>
     <td><span class="badge ${g.overloaded?'badge-danger':g.loadPct>90?'badge-warn':'badge-ok'}">${g.loadPct.toFixed(0)}% @100%</span></td>
     ${pigtailOn ? `<td>${g.vdropPigtail.toFixed(3)}V @100%
-      <br><span style="font-size:.72rem;color:${g.pigtailOk?'var(--muted)':'var(--danger)'};">
-        ${g.psAmpsWorst.toFixed(2)}A on ${pigtailGauge} AWG${g.pigtailOk?'':'<br>&#9888; Over '+pigtailAmpacity+'A continuous rating &mdash; advisory, not a build fail'}
+      <br><span style="font-size:.72rem;color:var(--muted);">
+        ${g.psAmpsWorst.toFixed(2)}A on ${pigtailGauge} AWG${g.pigtailOk?'':'<br><span style="font-style:italic;">* 18 AWG xConnect over 7A (industry norm &mdash; not a build fail)</span>'}
       </span></td>` : ''}
     <td>${g.acDraw.toFixed(1)}W / ${g.acAmps.toFixed(2)}A @ ${acV}V</td>
     <td><span class="badge ${statusBadge}">${
@@ -4921,7 +4921,7 @@ function _calculateController() {
         // DC Wiring detail cell). Industry 18 AWG xConnect pigtails are standard
         // and commonly exceed the 7A sustained rating on real builds, so this
         // intentionally does not count toward the build-fail list.
-        return fails.length ? fails.join('<br>') : (g.pigtailOk ? 'OK at 100% white' : 'OK &mdash; pigtail over rated ampacity (advisory)');
+        return fails.length ? fails.join('<br>') : 'OK at 100% white';
       })()
     }</span></td>
   </tr>`;
@@ -5011,7 +5011,7 @@ function _calculateController() {
         </div>
       </div>
 
-      <div class="card ${(pigtailOn && !psGroupData.every(g=>g.pigtailOk)) || bankData.some(b=>b.anyCtoEOver) || bankData.some(b=>b.anyExtOver) ? 'danger' : 'ok'}">
+      <div class="card ${bankData.some(b=>b.anyExtOver) ? 'danger' : 'ok'}">
         <div class="card-title">DC Wiring Drops</div>
         <div class="card-value" style="font-size:1.4rem;">
           ${(maxPigtailDrop + maxCtoEDrop + maxExtDrop).toFixed(3)}<span style="font-size:1rem;">V</span>
@@ -5023,7 +5023,7 @@ function _calculateController() {
                &minus;${maxPigtailDrop.toFixed(3)}V max<br>
                <span style="font-size:.76rem; color:var(--muted);">
                  Highest-loaded PSU @ 100%: <strong style="color:var(--text);">${Math.max(...psGroupData.map(g=>g.psAmpsWorst)).toFixed(2)}A</strong>
-                 ${psGroupData.some(g=>!g.pigtailOk)?'<br><span style="color:var(--danger); font-weight:600;">&#9888; Over '+pigtailAmpacity+'A continuous rating &mdash; advisory, not a build failure.</span><br><span style="font-size:.7rem; color:var(--muted);">The industry 18 AWG xConnect pigtail is standard across real-world builds and commonly exceeds its '+pigtailAmpacity+'A sustained rating on short runs. Keep the pigtail short and ventilated; for extra margin, upsize to '+recommendedGauge(Math.max(...psGroupData.map(g=>g.psAmpsWorst)))+' AWG or split across more PSUs.</span>':''}
+                 ${psGroupData.some(g=>!g.pigtailOk)?'<br><span style="font-size:.7rem; color:var(--muted); font-style:italic;">* 18 AWG xConnect pigtail is the only option sold; real builds commonly exceed the '+pigtailAmpacity+'A continuous rating on short runs. Keep it short — not a build issue.</span>':''}
                </span><br>`
             : '<span style="color:var(--muted);">No PSU&#8594;Ctrl wire included</span><br>'}
           ${ctoEOn
@@ -5031,7 +5031,7 @@ function _calculateController() {
                &minus;${maxCtoEDrop.toFixed(3)}V max<br>
                <span style="font-size:.76rem; color:var(--muted);">
                  Highest port @ 100%: <strong style="color:var(--text);">${maxPortAmpsWorst.toFixed(2)}A</strong>
-                 ${bankData.some(b=>b.anyCtoEOver)?'<br><span style="color:var(--danger); font-weight:600;">&#9888; Over '+ctoEAmpacity+'A continuous rating on some ports &mdash; advisory, not a build failure.</span><br><span style="font-size:.7rem; color:var(--muted);">The Ctrl&#8594;Ext run is typically a short 18 AWG xConnect port pigtail, which commonly sees brief loads above the continuous rating on real builds. For extra margin, upsize to '+recommendedGauge(maxPortAmpsWorst)+' AWG.</span>':''}
+                 ${bankData.some(b=>b.anyCtoEOver)?'<br><span style="font-size:.7rem; color:var(--muted); font-style:italic;">* Short 18 AWG xConnect port pigtails commonly brief above the '+ctoEAmpacity+'A continuous rating. Industry norm — not a build issue.</span>':''}
                </span><br>`
             : '<span style="color:var(--muted);">No Ctrl&#8594;Ext wire included</span><br>'}
           <strong>Extension (${extGauge} AWG, ${extLen} ft):</strong>
@@ -5314,14 +5314,14 @@ function _calculateController() {
         } else {
           lines.push(`<li><strong>Plan for ${totalInjPoints} injection point${totalInjPoints>1?'s':''} across ${totalPortsNeedInj} port${totalPortsNeedInj>1?'s':''}</strong> to keep pixels above ${minV}V at 100% white. Segments of roughly ${bankData[0]?.portInjData[0]?.pixPerSeg ?? '—'} px per feed with the current ${stringGauge} AWG string wire.</li>`);
         }
-        // Feeder gauge recommendation
+        // Pigtail ampacity: industry 18 AWG xConnect is the only option sold
+        // and essentially every real build exceeds the 7A continuous rating,
+        // so it is not called out as a build issue — only shown when OK, as a
+        // small confirmation.
         if (pigtailOn) {
           const worstPsu = Math.max(...psGroupData.map(g=>g.psAmpsWorst), 0);
-          const recFeeder = recommendedGauge(worstPsu);
           const curOk = psGroupData.every(g => g.pigtailOk);
-          if (!curOk) {
-            lines.push(`<li style="color:var(--danger);"><strong>PSU&#8594;Controller feeder: ${pigtailGauge} AWG is over its ${pigtailAmpacity}A continuous rating</strong> at ${worstPsu.toFixed(2)}A worst case. This is the industry-standard xConnect pigtail and routinely sees loads above its sustained rating on real builds, so it is advisory rather than a build failure. For extra margin, upsize to <strong>${recFeeder} AWG</strong> or split high-load banks onto dedicated PSUs.</li>`);
-          } else {
+          if (curOk) {
             lines.push(`<li>PSU&#8594;Controller feeders: ${pigtailGauge} AWG is OK at ${worstPsu.toFixed(2)}A worst case (rated ${pigtailAmpacity}A).</li>`);
           }
         }
