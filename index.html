@@ -427,6 +427,94 @@
   }
   .sp-ctrl-title { font-size: 1.05rem; font-weight: 700; color: var(--text); }
   .sp-ctrl-sub   { margin-top: 4px; font-size: .78rem; color: var(--muted); line-height: 1.6; }
+  .sp-ctrl-meta  { margin-top: 6px; font-size: .74rem; color: var(--muted); }
+  .sp-link-btn   { background: transparent; border: 0; padding: 0 2px; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+  .sp-link-btn:hover { color: var(--danger); }
+
+  .sp-sel-banner {
+    margin: 14px 0; padding: 10px 14px;
+    background: rgba(79,142,247,.14);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    font-size: .84rem;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .sp-sel-banner strong { color: var(--text); }
+  .sp-sel-cancel {
+    margin-left: auto;
+    background: transparent; border: 1px solid var(--border);
+    color: var(--muted); padding: 3px 10px;
+    border-radius: 6px; cursor: pointer; font-size: .76rem;
+  }
+  .sp-sel-cancel:hover { color: var(--text); border-color: var(--text); }
+  .sp-hint-banner {
+    margin: 14px 0; padding: 9px 14px;
+    background: rgba(148,163,184,.08);
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    font-size: .78rem; color: var(--muted);
+    font-style: italic;
+  }
+
+  .sp-port-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .sp-bank {
+    padding: 10px 12px;
+    background: rgba(148,163,184,.05);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .sp-bank-label {
+    font-size: .72rem; font-weight: 700;
+    color: var(--muted); text-transform: uppercase;
+    letter-spacing: 0.06em; margin-bottom: 8px;
+  }
+  .sp-bank-ports {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+  }
+  .sp-port {
+    position: relative;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all .14s;
+    min-height: 68px;
+    display: flex; flex-direction: column;
+  }
+  .sp-port-num {
+    position: absolute; top: 5px; right: 8px;
+    font-size: .64rem; font-weight: 700;
+    color: var(--muted); letter-spacing: 0.04em;
+  }
+  .sp-port-empty { background: rgba(148,163,184,.04); border-style: dashed; }
+  .sp-port-empty:hover { border-color: var(--accent); background: rgba(79,142,247,.06); }
+  .sp-port-plus {
+    font-size: 1.5rem; color: var(--muted);
+    text-align: center; margin: 4px 0 2px; line-height: 1;
+  }
+  .sp-port-hint { font-size: .66rem; color: var(--muted); text-align: center; }
+  .sp-port-filled { background: rgba(34,197,94,.06); border-color: rgba(34,197,94,.35); }
+  .sp-port-filled:hover { background: rgba(34,197,94,.12); border-color: var(--ok); }
+  .sp-port-nick {
+    font-size: .76rem; font-weight: 600;
+    color: var(--text); margin-top: 10px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding-right: 18px;
+  }
+  .sp-port-stats { margin-top: 3px; font-size: .68rem; color: var(--muted); }
+
+  @keyframes spFlash {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(79,142,247,0); }
+    50%      { box-shadow: 0 0 0 4px rgba(79,142,247,.35); }
+  }
+  .sp-saved-list-flash { animation: spFlash .7s ease; border-radius: 10px; }
 
   /* Smart recommendations block — sits under the strand map */
   .sm-reco {
@@ -7028,7 +7116,60 @@ function _calculateMegatree() {
 // Composes saved single-string builds (from the String Power tab) onto a
 // chosen controller. Persistence lives in SHOW_PLAN_KEY; the controller
 // picker reuses the shared CONTROLLERS catalog.
+//
+// SHOW_PLAN_KEY shape:
+//   { version: 1, assignments: { "<brand>.<model>": { "<portNum>": "<stringId>" } } }
+// Keyed by controller so swapping controllers doesn't nuke the previous
+// controller's assignments.
 const SHOW_PLAN_KEY = 'pixelCalcShowPlan_v1';
+
+const showPlanState = {
+  _read() {
+    try {
+      const raw = localStorage.getItem(SHOW_PLAN_KEY);
+      if (!raw) return { version: 1, assignments: {} };
+      const p = JSON.parse(raw);
+      return p && p.version === 1 ? p : { version: 1, assignments: {} };
+    } catch (e) { return { version: 1, assignments: {} }; }
+  },
+  _write(state) {
+    try { localStorage.setItem(SHOW_PLAN_KEY, JSON.stringify(state)); } catch (e) { /* silent */ }
+  },
+  getAssignments(ctrlKey) {
+    const s = this._read();
+    return (s.assignments && s.assignments[ctrlKey]) || {};
+  },
+  assign(ctrlKey, port, stringId) {
+    const s = this._read();
+    if (!s.assignments) s.assignments = {};
+    if (!s.assignments[ctrlKey]) s.assignments[ctrlKey] = {};
+    s.assignments[ctrlKey][port] = stringId;
+    this._write(s);
+  },
+  unassign(ctrlKey, port) {
+    const s = this._read();
+    if (s.assignments && s.assignments[ctrlKey]) {
+      delete s.assignments[ctrlKey][port];
+      this._write(s);
+    }
+  },
+  clearController(ctrlKey) {
+    const s = this._read();
+    if (s.assignments) delete s.assignments[ctrlKey];
+    this._write(s);
+  }
+};
+
+// In-memory: which saved-string chip is currently selected (pending a
+// port click). Not persisted — resets on reload.
+let _spSelectedStringId = null;
+
+function _spCurrentCtrlKey() {
+  const brand = document.getElementById('spCtrlBrand')?.value;
+  const key   = document.getElementById('spCtrlModel')?.value;
+  if (!brand || !key) return null;
+  return `${brand}.${key}`;
+}
 
 // Pretty-print "saved 3 days ago" from an ISO timestamp.
 function _agoLabel(iso) {
@@ -7125,8 +7266,9 @@ function renderShowPlanSavedList() {
       r.pixelMaker || null,
       `saved ${_agoLabel(s.savedAt)}`
     ].filter(Boolean).join(' · ');
+    const selectedCls = s.id === _spSelectedStringId ? ' sp-chip-selected' : '';
     return `
-      <div class="sp-chip" data-id="${_escHtml(s.id)}">
+      <div class="sp-chip${selectedCls}" data-id="${_escHtml(s.id)}" onclick="spSelectChip('${_escHtml(s.id)}')" title="Click to select, then click a port to assign">
         <div class="sp-chip-head">
           <div class="sp-chip-nick" title="${_escHtml(s.nickname)}">${_escHtml(s.nickname)}</div>
           <button class="sp-chip-x" onclick="spDeleteString('${_escHtml(s.id)}', event)" title="Delete this saved string">&times;</button>
@@ -7135,6 +7277,80 @@ function renderShowPlanSavedList() {
         ${metaLine ? `<div class="sp-chip-meta">${_escHtml(metaLine)}</div>` : ''}
       </div>`;
   }).join('');
+}
+
+function spSelectChip(id) {
+  _spSelectedStringId = _spSelectedStringId === id ? null : id;
+  renderShowPlanView();
+}
+
+function spClickPort(portNum) {
+  const ctrlKey = _spCurrentCtrlKey();
+  if (!ctrlKey) return;
+  const current = showPlanState.getAssignments(ctrlKey)[portNum];
+  if (_spSelectedStringId) {
+    showPlanState.assign(ctrlKey, portNum, _spSelectedStringId);
+    _spSelectedStringId = null;
+  } else if (current) {
+    const s = savedStrings.get(current);
+    const nick = s ? s.nickname : '(deleted string)';
+    if (!confirm(`Unassign "${nick}" from port ${portNum}?`)) return;
+    showPlanState.unassign(ctrlKey, portNum);
+  } else {
+    // Empty port, no chip selected — soft-flash the chip list with a hint
+    const host = document.getElementById('spSavedList');
+    if (host) {
+      host.classList.add('sp-saved-list-flash');
+      setTimeout(() => host.classList.remove('sp-saved-list-flash'), 700);
+    }
+    return;
+  }
+  renderShowPlanView();
+}
+
+function spClearAllAssignments() {
+  const ctrlKey = _spCurrentCtrlKey();
+  if (!ctrlKey) return;
+  if (!confirm('Clear all port assignments for this controller?')) return;
+  showPlanState.clearController(ctrlKey);
+  renderShowPlanView();
+}
+
+function buildPortGridHtml(brand, spec, ctrlKey) {
+  const assignments = showPlanState.getAssignments(ctrlKey);
+  const banks   = Math.max(1, spec.banks || 1);
+  const perBank = Math.max(1, spec.portsPerBank || spec.ports);
+  const total   = spec.ports;
+  let html = '<div class="sp-port-grid">';
+  for (let b = 0; b < banks; b++) {
+    html += `<div class="sp-bank"><div class="sp-bank-label">Bank ${b + 1}</div><div class="sp-bank-ports">`;
+    for (let p = 0; p < perBank; p++) {
+      const portNum = b * perBank + p + 1;
+      if (portNum > total) break;
+      const stringId = assignments[portNum];
+      const s = stringId ? savedStrings.get(stringId) : null;
+      const r = s?.resultSummary || {};
+      const isEmpty = !s;
+      const stats = isEmpty
+        ? ''
+        : [
+            r.numPixels ? `${r.numPixels}px` : null,
+            r.rwuMainFeedAmps != null ? `${r.rwuMainFeedAmps.toFixed(1)}A` : null,
+            r.pixelChipLabel || null
+          ].filter(Boolean).join(' · ');
+      html += `
+        <div class="sp-port ${isEmpty ? 'sp-port-empty' : 'sp-port-filled'}" onclick="spClickPort(${portNum})" title="${isEmpty ? 'Click to assign selected string' : 'Click to unassign'}">
+          <div class="sp-port-num">P${portNum}</div>
+          ${isEmpty
+            ? `<div class="sp-port-plus">+</div><div class="sp-port-hint">empty</div>`
+            : `<div class="sp-port-nick">${_escHtml(s.nickname)}</div>
+               ${stats ? `<div class="sp-port-stats">${_escHtml(stats)}</div>` : ''}`}
+        </div>`;
+    }
+    html += '</div></div>';
+  }
+  html += '</div>';
+  return html;
 }
 
 function spDeleteString(id, ev) {
@@ -7159,14 +7375,26 @@ function renderShowPlanView() {
                 + '<p>Pick a controller brand and model in the sidebar to begin composing your show.</p></div>';
     return;
   }
+  const ctrlKey = `${brand}.${key}`;
+  const assignCount = Object.keys(showPlanState.getAssignments(ctrlKey)).length;
+  const selMsg = _spSelectedStringId
+    ? (() => {
+        const s = savedStrings.get(_spSelectedStringId);
+        return s
+          ? `<div class="sp-sel-banner">Selected: <strong>${_escHtml(s.nickname)}</strong> &mdash; now click a port below to assign it. <button class="sp-sel-cancel" onclick="spSelectChip('${_escHtml(_spSelectedStringId)}')">Cancel</button></div>`
+          : '';
+      })()
+    : (assignCount === 0
+        ? '<div class="sp-hint-banner">Click a saved string in the sidebar, then click a port here to assign it.</div>'
+        : '');
   r.innerHTML = `
     <div class="sp-ctrl-header">
       <div class="sp-ctrl-title">${_escHtml(CONTROLLERS[brand].brand)} ${_escHtml(spec.name)}</div>
       <div class="sp-ctrl-sub">${spec.ports} ports &bull; ${spec.banks} bank${spec.banks !== 1 ? 's' : ''} &bull; ${spec.portsPerBank} ports/bank${spec.ampsPerPort ? ` &bull; ${spec.ampsPerPort}A/port` : ''} &bull; max ${spec.maxAmpsPerBank}A/bank</div>
+      <div class="sp-ctrl-meta">${assignCount} of ${spec.ports} ports assigned${assignCount > 0 ? ` &bull; <button class="sp-link-btn" onclick="spClearAllAssignments()">Clear all</button>` : ''}</div>
     </div>
-    <div class="empty" style="margin-top:16px">
-      <p>Port assignment is next — the port grid and click-to-assign flow lands in the next commit.</p>
-    </div>
+    ${selMsg}
+    ${buildPortGridHtml(brand, spec, ctrlKey)}
   `;
 }
 
