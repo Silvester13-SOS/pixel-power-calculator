@@ -2330,7 +2330,13 @@ function buildShareUrl() {
     const key   = document.getElementById('spCtrlModel')?.value;
     if (brand && key) {
       const ctrlKey = `${brand}.${key}`;
-      payload.sp = { assignments: showPlanState.getAssignments(ctrlKey) };
+      const assignments = showPlanState.getAssignments(ctrlKey);
+      // Inline the referenced saved strings so recipients (including the
+      // maintainer opening a telemetry build link) can actually see what
+      // was assigned — ports otherwise render as stale references.
+      const stringIds = Array.from(new Set(Object.values(assignments)));
+      const strings = stringIds.map(id => savedStrings.get(id)).filter(Boolean);
+      payload.sp = { assignments, strings };
     }
   }
   const json = JSON.stringify(payload);
@@ -2374,22 +2380,43 @@ function _applyPayload(payload) {
   if (typeof _syncDependentUI === 'function') _syncDependentUI();
   // Pass 3: re-apply so secondary-dropdown values stick now that options exist.
   _applySidebarState(payload.s);
-  // Show Plan assignments (refs only — if recipient lacks a string, it stales).
-  if (payload.tab === 'showplan' && payload.sp && payload.sp.assignments) {
-    const brand = payload.s.spCtrlBrand;
-    const key   = payload.s.spCtrlModel;
-    if (brand && key) {
-      const ctrlKey = `${brand}.${key}`;
-      // Replace this controller's assignments entirely so share-link is
-      // the source of truth for that controller on open.
-      showPlanState.clearController(ctrlKey);
-      Object.entries(payload.sp.assignments).forEach(([port, sid]) => {
-        const p = parseInt(port, 10);
-        if (p > 0 && sid) showPlanState.assign(ctrlKey, p, sid);
-      });
-      if (typeof renderShowPlanView === 'function') {
-        try { renderShowPlanView(); } catch (e) { /* non-fatal */ }
+  // Show Plan: merge inlined strings (if the link carries them) and apply
+  // port assignments. Carried strings are preserved by ID so the recipient
+  // sees exactly what the sender composed.
+  if (payload.tab === 'showplan' && payload.sp) {
+    if (Array.isArray(payload.sp.strings) && payload.sp.strings.length > 0) {
+      try {
+        const existing = savedStrings.list();
+        const existingIds = new Set(existing.map(s => s.id));
+        let added = 0;
+        payload.sp.strings.forEach(s => {
+          if (s && s.id && !existingIds.has(s.id)) {
+            existing.push(s); existingIds.add(s.id); added++;
+          }
+        });
+        if (added > 0) {
+          const clipped = existing.slice(-SAVED_STRINGS_CAP);
+          localStorage.setItem(SAVED_STRINGS_KEY,
+            JSON.stringify({ version: 1, strings: clipped }));
+        }
+      } catch (e) { /* silent */ }
+    }
+    if (payload.sp.assignments) {
+      const brand = payload.s.spCtrlBrand;
+      const key   = payload.s.spCtrlModel;
+      if (brand && key) {
+        const ctrlKey = `${brand}.${key}`;
+        // Replace this controller's assignments entirely so share-link is
+        // the source of truth for that controller on open.
+        showPlanState.clearController(ctrlKey);
+        Object.entries(payload.sp.assignments).forEach(([port, sid]) => {
+          const p = parseInt(port, 10);
+          if (p > 0 && sid) showPlanState.assign(ctrlKey, p, sid);
+        });
       }
+    }
+    if (typeof renderShowPlanView === 'function') {
+      try { renderShowPlanView(); } catch (e) { /* non-fatal */ }
     }
   }
   // Persist and clear hash so a refresh uses the restored state via cache.
@@ -2531,6 +2558,55 @@ const TELEMETRY_WEBHOOK = 'https://pixel-calc-telemetry.cantrellcory.workers.dev
 // user's progression of attempts.
 const TELEMETRY_SESSION_ID = Math.random().toString(36).slice(2, 10);
 
+// Persistent anonymous visitor id + daily visit counter. Lets the maintainer
+// tell "same person back again" apart from "new visitor" in the Discord
+// channel. No PII — just a random localStorage marker the user can nuke by
+// clearing site data.
+const VISITOR_ID_KEY  = 'pixelCalcVisitorId_v1';
+const VISIT_META_KEY  = 'pixelCalcVisitMeta_v1';
+
+function _getVisitorInfo() {
+  let visitorId = '';
+  try {
+    visitorId = localStorage.getItem(VISITOR_ID_KEY) || '';
+    if (visitorId.length !== 10) {
+      visitorId = (Math.random().toString(36).slice(2, 7)
+                 + Math.random().toString(36).slice(2, 7)).padEnd(10, '0').slice(0, 10);
+      try { localStorage.setItem(VISITOR_ID_KEY, visitorId); } catch (e) { /* silent */ }
+    }
+  } catch (e) {
+    visitorId = 'anon' + Math.random().toString(36).slice(2, 8);
+  }
+  let meta = { visitCount: 0, lastVisitDate: '', firstSeen: '' };
+  try {
+    const raw = localStorage.getItem(VISIT_META_KEY);
+    if (raw) meta = Object.assign(meta, JSON.parse(raw));
+  } catch (e) { /* silent */ }
+  const today = new Date().toISOString().slice(0, 10);
+  if (meta.lastVisitDate !== today) {
+    meta.visitCount = (meta.visitCount | 0) + 1;
+    meta.lastVisitDate = today;
+    if (!meta.firstSeen) meta.firstSeen = new Date().toISOString();
+    try { localStorage.setItem(VISIT_META_KEY, JSON.stringify(meta)); } catch (e) { /* silent */ }
+  }
+  return { visitorId, visitCount: meta.visitCount, firstSeen: meta.firstSeen };
+}
+
+// Deterministic HSL-ish color from a visitor id. Gives each visitor a stable
+// sidebar stripe color in Discord so the maintainer can eyeball clusters.
+function _colorFromVisitorId(id) {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = ((h << 5) - h + id.charCodeAt(i)) | 0;
+  const hue = Math.abs(h) % 360;
+  const s = 0.60, l = 0.52;
+  const a = s * Math.min(l, 1 - l);
+  const f = n => {
+    const k = (n + hue / 30) % 12;
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return (f(0) << 16) | (f(8) << 8) | f(4);
+}
+
 function _tabLabel(tabKey) {
   if (tabKey === 'ctrl') return 'Controller Setup';
   if (tabKey === 'mt')   return 'Megatree Wizard';
@@ -2587,20 +2663,82 @@ function _splitFields(label, body, lang) {
   return out;
 }
 
+// Builds the "Inputs" blob sent to Discord. For Show Planning we augment the
+// raw sidebar state (which is just the controller brand/model) with the
+// full composition — port assignments plus a compact summary of each
+// referenced saved string — because that's the *actual* thing the user is
+// building and it doesn't live in the sidebar.
+function _collectTelemetryInputs(tabKey) {
+  let base = {};
+  try { base = _collectSidebarState(); } catch (e) { base = { _err: String(e) }; }
+  if (tabKey === 'showplan') {
+    try {
+      const brand = base.spCtrlBrand;
+      const key   = base.spCtrlModel;
+      if (brand && key && CONTROLLERS[brand] && CONTROLLERS[brand].models[key]) {
+        const ctrlKey = `${brand}.${key}`;
+        const assignments = showPlanState.getAssignments(ctrlKey);
+        const stringIds = Array.from(new Set(Object.values(assignments)));
+        const strings = stringIds
+          .map(id => savedStrings.get(id))
+          .filter(Boolean)
+          .map(s => ({
+            id: s.id,
+            nick: s.nickname,
+            r: s.resultSummary || null
+          }));
+        base._showPlan = {
+          controller: { brand, model: key },
+          ports: spec_portsFor(brand, key),
+          assignments,
+          strings,
+          mix: _showPlanMixFlags(brand, key, ctrlKey)
+        };
+      }
+    } catch (e) { /* silent */ }
+  }
+  return base;
+}
+
+function spec_portsFor(brand, key) {
+  const spec = CONTROLLERS[brand] && CONTROLLERS[brand].models[key];
+  return spec ? { total: spec.ports, banks: spec.banks, perBank: spec.portsPerBank, maxAmpsPerBank: spec.maxAmpsPerBank } : null;
+}
+
+function _showPlanMixFlags(brand, key, ctrlKey) {
+  try {
+    const spec = CONTROLLERS[brand] && CONTROLLERS[brand].models[key];
+    if (!spec) return null;
+    const sum = computeShowPlanSummary(brand, spec, ctrlKey);
+    return {
+      totalPx: sum.totalPx,
+      totalRwuA: +sum.totalRwuA.toFixed(1),
+      totalPeakA: +sum.totalPeakA.toFixed(1),
+      makers: Array.from(sum.makers.keys()),
+      families: Array.from(sum.families.keys()),
+      chips: Array.from(sum.chips.keys()),
+      bankOver: sum.bankOver.map(b => `B${b.bank}: ${b.rwu.toFixed(1)}/${b.cap}A`)
+    };
+  } catch (e) { return null; }
+}
+
 function _telemetrySend(tabKey, kind, note) {
   // kind: 'calc' = auto log on Calculate click; 'report' = user-initiated bug report
   if (!TELEMETRY_WEBHOOK) return;
-  let inputs = {};
-  try { inputs = _collectSidebarState(); } catch (e) { inputs = { _err: String(e) }; }
+  const inputs = _collectTelemetryInputs(tabKey);
   const result = _resultTextFor(tabKey);
   const buildLink = (function () { try { return buildShareUrl(); } catch (e) { return ''; } })();
+  const { visitorId, visitCount } = _getVisitorInfo();
 
   // Compact JSON (no indent) — roughly halves the size so it almost always
   // fits in one field. _splitFields will still chunk if needed.
   const inputsJson = JSON.stringify(inputs);
   const now = new Date();
-  const title = (kind === 'report' ? 'REPORT · ' : '') + _tabLabel(tabKey);
-  const color = kind === 'report' ? 15158332 /* red */ : 3447003 /* blue */;
+  const title = (kind === 'report' ? 'REPORT · ' : '') + _tabLabel(tabKey)
+              + ` · ${visitorId}`;
+  // Reports stay red for urgency; everything else gets the per-visitor
+  // deterministic color so clusters are visible in the Discord channel.
+  const color = kind === 'report' ? 15158332 /* red */ : _colorFromVisitorId(visitorId);
 
   const fields = [];
   if (kind === 'report' && note) {
@@ -2612,7 +2750,10 @@ function _telemetrySend(tabKey, kind, note) {
   // The build link URL is ~1800 chars (base64-encoded sidebar state). Discord
   // field values cap at 1024 — too short. Put it in the embed description,
   // which allows up to 4096 chars, so the hash arrives intact.
-  const descLines = [`Session \`${TELEMETRY_SESSION_ID}\` · ${now.toISOString()}`];
+  const descLines = [
+    `**Visitor** \`${visitorId}\` · **visit #${visitCount}** · session \`${TELEMETRY_SESSION_ID}\``,
+    now.toISOString()
+  ];
   if (buildLink) descLines.push('', '**Open their build:** ' + buildLink);
   const description = descLines.join('\n').slice(0, 4096);
 
@@ -2623,7 +2764,7 @@ function _telemetrySend(tabKey, kind, note) {
       description: description,
       color: color,
       fields: fields,
-      footer: { text: (navigator.userAgent || '').slice(0, 256) },
+      footer: { text: `${visitorId} · ${(navigator.userAgent || '').slice(0, 220)}` },
       timestamp: now.toISOString()
     }]
   };
@@ -7663,6 +7804,7 @@ function renderShowPlanView() {
 
 function calculateShowPlan() {
   renderShowPlanView();
+  try { logCalculation('showplan'); } catch (e) { /* non-fatal */ }
 }
 
 // ── Design doc (LLD/HLD) generator ────────────────────────────────────────
