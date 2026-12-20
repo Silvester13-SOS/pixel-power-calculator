@@ -574,6 +574,7 @@
   <button class="mode-tab active" id="modeTab1" onclick="setMode(1)">&#9889; String Power Needs</button>
   <button class="mode-tab"        id="modeTab2" onclick="setMode(2)">&#127917; Controller Setup Power Needs</button>
   <button class="mode-tab"        id="modeTab3" onclick="setMode(3)">&#127794; Megatree Planner</button>
+  <button class="mode-tab"        id="modeTab4" onclick="setMode(4)">&#127920; Full Show Planning</button>
 </div>
 
 <div class="main" id="mode1Main">
@@ -1667,6 +1668,59 @@
 
 </div><!-- /mode3Main -->
 
+<!-- ══════════════════════════════ TAB 4: FULL SHOW PLANNING ══════════════════════════════ -->
+<div class="main" id="mode4Main" style="display:none">
+  <!-- SIDEBAR INPUTS -->
+  <div class="sidebar">
+
+    <div class="section-label">Controller</div>
+
+    <div class="field">
+      <label>Brand</label>
+      <select id="spCtrlBrand" onchange="onSpBrandChange()">
+        <option value="" selected>— pick a brand —</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>Model</label>
+      <select id="spCtrlModel" onchange="onSpModelChange()">
+        <option value="" selected>— pick a brand first —</option>
+      </select>
+    </div>
+
+    <div class="field-hint" id="spCtrlNotes" style="display:none"></div>
+
+    <div class="section-label">Saved Strings</div>
+
+    <div class="field-hint">
+      Click a saved string to assign it to a port. Save strings from the <strong>String Power Needs</strong> tab first.
+    </div>
+
+    <div id="spSavedList" class="sp-saved-list">
+      <div class="empty" style="padding:16px 8px">
+        <p style="font-size:13px;margin:0">No saved strings yet.</p>
+      </div>
+    </div>
+
+    <button class="calc-btn" onclick="calculateShowPlan()">&#127920; Calculate Show Plan</button>
+    <button class="reset-btn" onclick="resetTabDefaults('showplan')" title="Reset all inputs on this tab to defaults and clear saved progress">
+      &#8635; Reset to Defaults
+    </button>
+    <div class="reset-note">Your inputs are saved in this browser. Use Reset to start fresh.</div>
+
+  </div><!-- /sidebar -->
+
+  <!-- MAIN CONTENT -->
+  <div class="content" id="spResults">
+    <div class="empty">
+      <div class="icon">&#127920;</div>
+      <p>Pick a controller above, then assign your saved strings to its ports to compose a full show plan.</p>
+    </div>
+  </div>
+
+</div><!-- /mode4Main -->
+
 <script>
 // ── Constants ──────────────────────────────────────────────────────────────
 const PS_MODELS = {
@@ -1994,7 +2048,7 @@ function toggleBeginnerMode() {
 // We disable that, and store our own opt-in cache in localStorage instead.
 const FORM_CACHE_KEY = 'pixelCalcState_v1';
 // Sidebar prefixes per tab so one Reset only clears that tab's fields.
-const TAB_PREFIXES = { string: '', ctrl: 'ctrl', mt: 'mt' };
+const TAB_PREFIXES = { string: '', ctrl: 'ctrl', mt: 'mt', showplan: 'sp' };
 
 function _sidebarFields(sidebar) {
   return sidebar ? Array.from(sidebar.querySelectorAll('input[id], select[id]')) : [];
@@ -2072,6 +2126,7 @@ function _currentTabKey() {
   if (!active) return 'string';
   if (active.id === 'modeTab2') return 'ctrl';
   if (active.id === 'modeTab3') return 'mt';
+  if (active.id === 'modeTab4') return 'showplan';
   return 'string';
 }
 
@@ -2112,6 +2167,7 @@ function _applyPayload(payload) {
   _applySidebarState(payload.s);
   if (payload.tab === 'ctrl' && typeof setMode === 'function') setMode(2);
   else if (payload.tab === 'mt' && typeof setMode === 'function') setMode(3);
+  else if (payload.tab === 'showplan' && typeof setMode === 'function') setMode(4);
   else if (typeof setMode === 'function') setMode(1);
   // Pass 2: let dependent-UI handlers populate secondary dropdowns.
   if (typeof _syncDependentUI === 'function') _syncDependentUI();
@@ -2259,12 +2315,14 @@ const TELEMETRY_SESSION_ID = Math.random().toString(36).slice(2, 10);
 function _tabLabel(tabKey) {
   if (tabKey === 'ctrl') return 'Controller Setup';
   if (tabKey === 'mt')   return 'Megatree Wizard';
+  if (tabKey === 'showplan') return 'Show Planning';
   return 'String Power';
 }
 
 function _resultTextFor(tabKey) {
   const id = tabKey === 'ctrl' ? 'ctrlResults'
            : tabKey === 'mt'   ? 'mtResults'
+           : tabKey === 'showplan' ? 'spResults'
            : 'results';
   const el = document.getElementById(id);
   if (!el) return '';
@@ -2375,6 +2433,7 @@ function _calculateActiveTab() {
   try {
     if (tabKey === 'ctrl' && typeof calculateController === 'function') calculateController();
     else if (tabKey === 'mt' && typeof calculateMegatree === 'function') calculateMegatree();
+    else if (tabKey === 'showplan' && typeof calculateShowPlan === 'function') calculateShowPlan();
     else if (typeof calculate === 'function') calculate();
   } catch (e) { /* non-fatal */ }
 }
@@ -2401,7 +2460,7 @@ function resetTabDefaults(tabKey) {
   const sidebars = document.querySelectorAll('.sidebar');
   // Pick the right sidebar: string = first, ctrl = second, mt = third.
   // Sidebars are inside their tab wrappers so order matches tab order.
-  const idx = tabKey === 'string' ? 0 : tabKey === 'ctrl' ? 1 : 2;
+  const idx = tabKey === 'string' ? 0 : tabKey === 'ctrl' ? 1 : tabKey === 'mt' ? 2 : 3;
   const sidebar = sidebars[idx];
   if (!sidebar) return;
 
@@ -2431,7 +2490,10 @@ function resetTabDefaults(tabKey) {
   } catch (e) { /* non-fatal */ }
 
   // Clear that tab's results pane so the user sees a clean slate.
-  const resultsId = tabKey === 'string' ? 'results' : tabKey === 'ctrl' ? 'ctrlResults' : 'mtResults';
+  const resultsId = tabKey === 'string' ? 'results'
+                  : tabKey === 'ctrl' ? 'ctrlResults'
+                  : tabKey === 'mt' ? 'mtResults'
+                  : 'spResults';
   const r = document.getElementById(resultsId);
   if (r) {
     r.innerHTML = '<div class="empty"><div class="icon">&#9889;</div>'
@@ -4910,9 +4972,14 @@ function setMode(n) {
   document.getElementById('mode1Main').style.display = n === 1 ? 'grid' : 'none';
   document.getElementById('mode2Main').style.display = n === 2 ? 'grid' : 'none';
   document.getElementById('mode3Main').style.display = n === 3 ? 'grid' : 'none';
+  document.getElementById('mode4Main').style.display = n === 4 ? 'grid' : 'none';
   document.getElementById('modeTab1').classList.toggle('active', n === 1);
   document.getElementById('modeTab2').classList.toggle('active', n === 2);
   document.getElementById('modeTab3').classList.toggle('active', n === 3);
+  document.getElementById('modeTab4').classList.toggle('active', n === 4);
+  if (n === 4 && typeof renderShowPlanView === 'function') {
+    try { renderShowPlanView(); } catch (e) { /* non-fatal */ }
+  }
 }
 
 // ── Controller Database ────────────────────────────────────────────────────
@@ -6919,6 +6986,35 @@ function _calculateMegatree() {
 // ── Init megatree mode on first load ──────────────────────────────────────
 (function initMegatreeMode() {
   onMtVoltageChange();   // populates PS dropdown with 12V options by default
+})();
+
+// ── Show Planning tab (Phase 2 scaffold) ──────────────────────────────────
+// Stubs so setMode(4), calculateShowPlan, and the Reset button don't error.
+// Upcoming commits wire the controller picker, saved-strings list, port
+// assignment UX, controller-level summary, and LLD/HLD export.
+const SHOW_PLAN_KEY = 'pixelCalcShowPlan_v1';
+
+function onSpBrandChange()  { /* stub — filled in next commit */ }
+function onSpModelChange()  { /* stub — filled in next commit */ }
+function renderShowPlanView() { /* stub — refresh sidebar list + port view */ }
+function calculateShowPlan() {
+  const r = document.getElementById('spResults');
+  if (!r) return;
+  r.innerHTML = '<div class="empty"><div class="icon">&#127920;</div>'
+              + '<p>Full Show Planning is coming together — controller picker, '
+              + 'port assignment, and LLD/HLD export are landing in the next commits.</p></div>';
+}
+
+(function initShowPlanMode() {
+  // Populate controller brand list from the shared CONTROLLERS catalog.
+  const sel = document.getElementById('spCtrlBrand');
+  if (!sel || typeof CONTROLLERS === 'undefined') return;
+  Object.keys(CONTROLLERS).forEach(key => {
+    const opt = document.createElement('option');
+    opt.value = key;
+    opt.textContent = CONTROLLERS[key].brand;
+    sel.appendChild(opt);
+  });
 })();
 
 // Close tooltip when clicking outside
