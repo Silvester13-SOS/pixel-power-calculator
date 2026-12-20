@@ -516,6 +516,73 @@
   }
   .sp-saved-list-flash { animation: spFlash .7s ease; border-radius: 10px; }
 
+  /* Controller-level summary cards */
+  .sp-sum-card {
+    margin-top: 14px;
+    padding: 14px 18px;
+    background: rgba(148,163,184,.04);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .sp-sum-title {
+    font-size: .88rem; font-weight: 700; color: var(--text);
+    margin-bottom: 10px;
+  }
+  .sp-sum-sublabel { font-size: .72rem; font-weight: 400; color: var(--muted); margin-left: 6px; }
+  .sp-sum-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 10px;
+  }
+  .sp-sum-stat {
+    padding: 10px 12px;
+    background: rgba(79,142,247,.06);
+    border: 1px solid rgba(79,142,247,.18);
+    border-radius: 7px;
+    text-align: center;
+  }
+  .sp-sum-val { font-size: 1.15rem; font-weight: 700; color: var(--text); line-height: 1.2; }
+  .sp-sum-unit { font-size: .72rem; font-weight: 500; color: var(--muted); margin-left: 2px; }
+  .sp-sum-lbl { margin-top: 2px; font-size: .68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .sp-sum-note { margin-top: 10px; font-size: .72rem; color: var(--muted); font-style: italic; }
+
+  .sp-bank-check { display: flex; flex-direction: column; gap: 6px; }
+  .sp-bank-row {
+    display: grid;
+    grid-template-columns: 90px 1fr auto;
+    gap: 10px; align-items: center;
+    padding: 7px 12px;
+    border-radius: 6px; font-size: .78rem;
+  }
+  .sp-bank-row-empty { color: var(--muted); background: rgba(148,163,184,.04); }
+  .sp-bank-row-ok    { background: rgba(34,197,94,.06); color: var(--text); }
+  .sp-bank-row-over  { background: rgba(239,68,68,.08); color: var(--text); border: 1px solid rgba(239,68,68,.30); }
+  .sp-bank-name { font-weight: 700; }
+  .sp-bank-status { font-weight: 600; font-size: .74rem; }
+  .sp-bank-row-ok   .sp-bank-status { color: var(--ok); }
+  .sp-bank-row-over .sp-bank-status { color: var(--danger); }
+
+  .sp-sum-mix { border-color: rgba(245,158,11,.35); background: rgba(245,158,11,.05); }
+  .sp-sum-mix .sp-sum-title { color: #f59e0b; }
+  .sp-mix-list { margin: 0; padding-left: 20px; font-size: .80rem; line-height: 1.7; color: var(--text); }
+  .sp-mix-list li { margin: 4px 0; }
+  .sp-sum-ok  { border-color: rgba(34,197,94,.35); background: rgba(34,197,94,.04); }
+  .sp-sum-ok  .sp-sum-title { color: var(--ok); }
+  .sp-mix-ok  { margin: 0; font-size: .80rem; color: var(--text); }
+
+  .sp-over-banner {
+    margin: 14px 0 0;
+    padding: 10px 16px;
+    background: rgba(239,68,68,.08);
+    border: 1px solid rgba(239,68,68,.35);
+    border-radius: 8px;
+    font-size: .82rem; color: var(--text); line-height: 1.6;
+  }
+  .sp-over-banner-warn {
+    background: rgba(245,158,11,.08);
+    border-color: rgba(245,158,11,.35);
+  }
+
   /* Smart recommendations block — sits under the strand map */
   .sm-reco {
     margin: 10px 0 0; padding: 12px 16px;
@@ -7316,6 +7383,150 @@ function spClearAllAssignments() {
   renderShowPlanView();
 }
 
+// Aggregate assigned strings into show-level totals and run cross-port
+// consistency checks. Returns a plain object the renderer consumes.
+function computeShowPlanSummary(brand, spec, ctrlKey) {
+  const assignments = showPlanState.getAssignments(ctrlKey);
+  const banks = Math.max(1, spec.banks || 1);
+  const perBank = Math.max(1, spec.portsPerBank || spec.ports);
+  const bankLoads = Array.from({ length: banks }, () => ({ peak: 0, rwu: 0, ports: 0 }));
+  let totalPx = 0, totalPeakA = 0, totalRwuA = 0, totalPS = 0, totalCircuits = 0;
+  const makers = new Map();    // maker string → count of ports
+  const families = new Map();  // family → count
+  const chips = new Map();     // chip label → count
+  const assignedList = [];     // [{ port, string, r, bank }]
+  let staleCount = 0;
+  Object.entries(assignments).forEach(([portStr, stringId]) => {
+    const port = parseInt(portStr, 10);
+    if (!(port > 0)) return;
+    const s = savedStrings.get(stringId);
+    if (!s) { staleCount++; return; }
+    const r = s.resultSummary || {};
+    const bank = Math.min(banks - 1, Math.floor((port - 1) / perBank));
+    bankLoads[bank].peak += (r.mainFeedAmps || 0);
+    bankLoads[bank].rwu  += (r.rwuMainFeedAmps || 0);
+    bankLoads[bank].ports++;
+    totalPx       += (r.numPixels || 0);
+    totalPeakA    += (r.mainFeedAmps || 0);
+    totalRwuA     += (r.rwuMainFeedAmps || 0);
+    totalPS       += (r.numPS || 0);
+    totalCircuits += (r.numCircuits || 0);
+    const maker = (r.pixelMaker || '').trim();
+    if (maker) makers.set(maker, (makers.get(maker) || 0) + 1);
+    const fam = r.pixelFamily || 'unknown';
+    families.set(fam, (families.get(fam) || 0) + 1);
+    const chip = r.pixelChipLabel || 'unknown';
+    chips.set(chip, (chips.get(chip) || 0) + 1);
+    assignedList.push({ port, string: s, r, bank });
+  });
+  const bankOver = bankLoads.map((b, i) => {
+    const cap = spec.maxAmpsPerBank;
+    return cap && b.rwu > cap ? { bank: i + 1, rwu: b.rwu, cap } : null;
+  }).filter(Boolean);
+  return {
+    totalPx, totalPeakA, totalRwuA, totalPS, totalCircuits,
+    bankLoads, bankOver,
+    makers, families, chips,
+    assignedList, staleCount
+  };
+}
+
+function buildSummaryHtml(brand, spec, ctrlKey) {
+  const sum = computeShowPlanSummary(brand, spec, ctrlKey);
+  if (sum.assignedList.length === 0) return '';
+  // ── Totals card ──────────────────────────────────────────────────────
+  const assignedCount = sum.assignedList.length;
+  const totalsCard = `
+    <div class="sp-sum-card">
+      <div class="sp-sum-title">Show Totals</div>
+      <div class="sp-sum-grid">
+        <div class="sp-sum-stat"><div class="sp-sum-val">${sum.totalPx.toLocaleString()}</div><div class="sp-sum-lbl">pixels</div></div>
+        <div class="sp-sum-stat"><div class="sp-sum-val">${sum.totalRwuA.toFixed(1)}<span class="sp-sum-unit">A</span></div><div class="sp-sum-lbl">RWU draw</div></div>
+        <div class="sp-sum-stat"><div class="sp-sum-val">${sum.totalPeakA.toFixed(1)}<span class="sp-sum-unit">A</span></div><div class="sp-sum-lbl">peak white</div></div>
+        <div class="sp-sum-stat"><div class="sp-sum-val">${sum.totalPS}</div><div class="sp-sum-lbl">PSU${sum.totalPS !== 1 ? 's' : ''}</div></div>
+        <div class="sp-sum-stat"><div class="sp-sum-val">${sum.totalCircuits}</div><div class="sp-sum-lbl">AC circuit${sum.totalCircuits !== 1 ? 's' : ''}</div></div>
+        <div class="sp-sum-stat"><div class="sp-sum-val">${assignedCount}<span class="sp-sum-unit">/${spec.ports}</span></div><div class="sp-sum-lbl">ports used</div></div>
+      </div>
+      <div class="sp-sum-note">PSU count sums each string's standalone PSU need &mdash; some may be shared in practice when strings are physically near each other.</div>
+    </div>
+  `;
+  // ── Bank load check ─────────────────────────────────────────────────
+  const bankCard = `
+    <div class="sp-sum-card">
+      <div class="sp-sum-title">Bank Load Check <span class="sp-sum-sublabel">(each bank must stay under ${spec.maxAmpsPerBank}A)</span></div>
+      <div class="sp-bank-check">
+        ${sum.bankLoads.map((b, i) => {
+          if (b.ports === 0) return `<div class="sp-bank-row sp-bank-row-empty"><span class="sp-bank-name">Bank ${i + 1}</span><span class="sp-bank-val">&mdash; unused</span></div>`;
+          const over = spec.maxAmpsPerBank && b.rwu > spec.maxAmpsPerBank;
+          const statusCls = over ? 'sp-bank-row-over' : 'sp-bank-row-ok';
+          const icon = over ? '&#9888;' : '&#10003;';
+          return `<div class="sp-bank-row ${statusCls}">
+            <span class="sp-bank-name">Bank ${i + 1}</span>
+            <span class="sp-bank-val"><strong>${b.rwu.toFixed(1)}A</strong> RWU across ${b.ports} port${b.ports !== 1 ? 's' : ''} (peak ${b.peak.toFixed(1)}A)</span>
+            <span class="sp-bank-status">${icon} ${over ? 'over cap' : 'OK'}</span>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+  // ── Mixing detection ────────────────────────────────────────────────
+  const mixWarnings = [];
+  if (sum.makers.size > 1) {
+    const makerStr = Array.from(sum.makers.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([m, c]) => `${_escHtml(m)} (${c} port${c !== 1 ? 's' : ''})`).join(', ');
+    mixWarnings.push({
+      kind: 'makers',
+      msg: `Mixed pixel makers across the show: ${makerStr}. Different makers often use different color bins and firmware revisions &mdash; expect subtle color/brightness shifts between strings even at the same settings.`
+    });
+  }
+  if (sum.families.size > 1) {
+    const famStr = Array.from(sum.families.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([f, c]) => `${f} (${c})`).join(', ');
+    mixWarnings.push({
+      kind: 'families',
+      msg: `Mixed pixel families: ${famStr}. Different shapes diffuse light differently &mdash; this is fine electrically but produces a mixed visual look.`
+    });
+  }
+  // Only flag chip mixing if it's not "other" vs something; and ignore when there's just one real chip family
+  const chipKeys = Array.from(sum.chips.keys()).filter(k => k && k !== 'Other' && k !== 'unknown');
+  if (new Set(chipKeys).size > 1) {
+    const chipStr = Array.from(sum.chips.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([c, n]) => `${_escHtml(c)} (${n})`).join(', ');
+    mixWarnings.push({
+      kind: 'chips',
+      msg: `Mixed pixel chips: ${chipStr}. Each chip family has its own FPS ceiling &mdash; port sizing for WS2815 (reset 300&micro;s) differs from WS2811 (reset 50&micro;s). Per-string math already accounts for this; just know the ports aren't interchangeable at the same FPS.`
+    });
+  }
+  const mixCard = mixWarnings.length > 0 ? `
+    <div class="sp-sum-card sp-sum-mix">
+      <div class="sp-sum-title">Cross-Port Consistency</div>
+      <ul class="sp-mix-list">
+        ${mixWarnings.map(w => `<li>&#9888; ${w.msg}</li>`).join('')}
+      </ul>
+    </div>
+  ` : (sum.assignedList.length > 1 ? `
+    <div class="sp-sum-card sp-sum-ok">
+      <div class="sp-sum-title">Cross-Port Consistency</div>
+      <p class="sp-mix-ok">&#10003; All assigned strings share the same pixel family, chip family${sum.makers.size > 0 ? ', and maker' : ''} &mdash; no visual or timing mismatches expected.</p>
+    </div>` : '');
+  // ── Over-bank warning banner (prominent) ───────────────────────────
+  const overBanner = sum.bankOver.length > 0 ? `
+    <div class="sp-over-banner">
+      <strong>&#9888; ${sum.bankOver.length} bank${sum.bankOver.length !== 1 ? 's are' : ' is'} over capacity.</strong>
+      ${sum.bankOver.map(b => `Bank ${b.bank}: ${b.rwu.toFixed(1)}A &gt; ${b.cap}A cap.`).join(' ')}
+      Redistribute strings across banks, or add more PSU/fuse margin.
+    </div>` : '';
+  const staleBanner = sum.staleCount > 0 ? `
+    <div class="sp-over-banner sp-over-banner-warn">
+      <strong>&#9432; ${sum.staleCount} port${sum.staleCount !== 1 ? 's reference' : ' references'} a deleted saved string.</strong>
+      Those ports will render as empty until you reassign them.
+    </div>` : '';
+  return overBanner + staleBanner + totalsCard + bankCard + mixCard;
+}
+
 function buildPortGridHtml(brand, spec, ctrlKey) {
   const assignments = showPlanState.getAssignments(ctrlKey);
   const banks   = Math.max(1, spec.banks || 1);
@@ -7395,6 +7606,7 @@ function renderShowPlanView() {
     </div>
     ${selMsg}
     ${buildPortGridHtml(brand, spec, ctrlKey)}
+    ${buildSummaryHtml(brand, spec, ctrlKey)}
   `;
 }
 
