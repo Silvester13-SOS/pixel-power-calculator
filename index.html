@@ -583,6 +583,83 @@
     border-color: rgba(245,158,11,.35);
   }
 
+  /* Section headers for main-ports vs receivers */
+  .sp-section-head {
+    margin: 22px 0 8px;
+    font-size: .82rem;
+    font-weight: 700;
+    color: var(--text);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px;
+  }
+  .sp-section-head-recv { color: #a78bfa; border-bottom-color: rgba(167,139,250,.35); }
+  .sp-section-sub { margin-left: 8px; font-size: .72rem; font-weight: 400; color: var(--muted); text-transform: none; letter-spacing: 0; }
+
+  .sp-recv-empty {
+    padding: 14px 18px;
+    background: rgba(167,139,250,.05);
+    border: 1px dashed rgba(167,139,250,.30);
+    border-radius: 8px;
+    font-size: .80rem; color: var(--muted);
+  }
+  .sp-recv-panel {
+    margin-top: 10px;
+    padding: 12px 14px;
+    background: rgba(167,139,250,.05);
+    border: 1px solid rgba(167,139,250,.28);
+    border-radius: 10px;
+  }
+  .sp-recv-panel-bad { border-color: rgba(239,68,68,.35); background: rgba(239,68,68,.05); }
+  .sp-recv-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 10px;
+    margin-bottom: 4px;
+  }
+  .sp-recv-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .88rem; color: var(--text); }
+  .sp-recv-slot {
+    display: inline-block;
+    padding: 2px 8px;
+    background: rgba(167,139,250,.18);
+    color: #a78bfa;
+    border-radius: 4px;
+    font-size: .66rem; font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .sp-recv-range { font-size: .72rem; color: var(--muted); font-weight: 400; }
+  .sp-recv-sub {
+    margin-top: 4px; margin-bottom: 10px;
+    font-size: .72rem; color: var(--muted); line-height: 1.5;
+  }
+  .sp-recv-add {
+    margin-top: 12px;
+    padding: 10px 14px;
+    background: rgba(148,163,184,.05);
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .sp-recv-add label { font-size: .78rem; font-weight: 600; color: var(--text); }
+  .sp-recv-add select {
+    padding: 6px 10px;
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: .78rem;
+    flex: 1;
+    min-width: 180px;
+  }
+  .sp-recv-add-full {
+    margin-top: 12px;
+    padding: 8px 14px;
+    background: rgba(148,163,184,.05);
+    border-radius: 7px;
+    font-size: .74rem; color: var(--muted); font-style: italic;
+  }
+
   /* Smart recommendations block — sits under the strand map */
   .sm-reco {
     margin: 10px 0 0; padding: 12px 16px;
@@ -2331,12 +2408,13 @@ function buildShareUrl() {
     if (brand && key) {
       const ctrlKey = `${brand}.${key}`;
       const assignments = showPlanState.getAssignments(ctrlKey);
+      const receivers   = showPlanState.getReceivers(ctrlKey);
       // Inline the referenced saved strings so recipients (including the
       // maintainer opening a telemetry build link) can actually see what
       // was assigned — ports otherwise render as stale references.
       const stringIds = Array.from(new Set(Object.values(assignments)));
       const strings = stringIds.map(id => savedStrings.get(id)).filter(Boolean);
-      payload.sp = { assignments, strings };
+      payload.sp = { assignments, receivers, strings };
     }
   }
   const json = JSON.stringify(payload);
@@ -2401,14 +2479,20 @@ function _applyPayload(payload) {
         }
       } catch (e) { /* silent */ }
     }
-    if (payload.sp.assignments) {
-      const brand = payload.s.spCtrlBrand;
-      const key   = payload.s.spCtrlModel;
-      if (brand && key) {
-        const ctrlKey = `${brand}.${key}`;
-        // Replace this controller's assignments entirely so share-link is
-        // the source of truth for that controller on open.
-        showPlanState.clearController(ctrlKey);
+    const brand = payload.s.spCtrlBrand;
+    const key   = payload.s.spCtrlModel;
+    if (brand && key && (payload.sp.assignments || payload.sp.receivers)) {
+      const ctrlKey = `${brand}.${key}`;
+      // Replace this controller's composition entirely so share-link is
+      // the source of truth for that controller on open. Receivers first,
+      // then assignments (they reference receiver-port numbers).
+      showPlanState.clearController(ctrlKey);
+      if (Array.isArray(payload.sp.receivers)) {
+        payload.sp.receivers.forEach(rk => {
+          if (rk && RECEIVERS[rk]) showPlanState.addReceiver(ctrlKey, rk);
+        });
+      }
+      if (payload.sp.assignments) {
         Object.entries(payload.sp.assignments).forEach(([port, sid]) => {
           const p = parseInt(port, 10);
           if (p > 0 && sid) showPlanState.assign(ctrlKey, p, sid);
@@ -2678,6 +2762,7 @@ function _collectTelemetryInputs(tabKey) {
       if (brand && key && CONTROLLERS[brand] && CONTROLLERS[brand].models[key]) {
         const ctrlKey = `${brand}.${key}`;
         const assignments = showPlanState.getAssignments(ctrlKey);
+        const receivers   = showPlanState.getReceivers(ctrlKey);
         const stringIds = Array.from(new Set(Object.values(assignments)));
         const strings = stringIds
           .map(id => savedStrings.get(id))
@@ -2690,6 +2775,7 @@ function _collectTelemetryInputs(tabKey) {
         base._showPlan = {
           controller: { brand, model: key },
           ports: spec_portsFor(brand, key),
+          receivers,
           assignments,
           strings,
           mix: _showPlanMixFlags(brand, key, ctrlKey)
@@ -2714,10 +2800,13 @@ function _showPlanMixFlags(brand, key, ctrlKey) {
       totalPx: sum.totalPx,
       totalRwuA: +sum.totalRwuA.toFixed(1),
       totalPeakA: +sum.totalPeakA.toFixed(1),
+      totalPorts: sum.totalPorts,
       makers: Array.from(sum.makers.keys()),
       families: Array.from(sum.families.keys()),
       chips: Array.from(sum.chips.keys()),
-      bankOver: sum.bankOver.map(b => `B${b.bank}: ${b.rwu.toFixed(1)}/${b.cap}A`)
+      bankOver: sum.bankOver.map(b => `B${b.bank}: ${b.rwu.toFixed(1)}/${b.cap}A`),
+      receiverOver: sum.receiverOver.map(r => `Slot ${r.idx} ${r.name}: ${r.rwu.toFixed(1)}/${r.cap}A`),
+      receivers: sum.receivers
     };
   } catch (e) { return null; }
 }
@@ -5350,27 +5439,27 @@ const CONTROLLERS = {
   kulp: {
     brand: 'Kulp',
     models: {
-      k32max: { name:'K32 Max',  ports:32, banks:8, portsPerBank:4, ampsPerPort:6, maxAmpsPerBank:24,
-        notes:'8 banks &times; 4 ports each (32 total). 6A per port &mdash; 24A max per bank terminal. Each bank has its own power terminal &mdash; 8 power inputs total. One PSU can be shared across multiple banks when combined load fits.' },
-      k16d:  { name:'K16D',     ports:16, banks:2, portsPerBank:8, maxAmpsPerBank:30,
-        notes:'2 banks &times; 8 ports. Differential (RS485-style) data outputs &mdash; requires a matching receiver board at each pixel string end for long cable runs.' },
-      k8d:   { name:'K8D',      ports:8,  banks:1, portsPerBank:8, maxAmpsPerBank:30,
+      k32max: { name:'K32 Max',  ports:32, banks:8, portsPerBank:4, ampsPerPort:6, maxAmpsPerBank:24, diffOutputs:8,
+        notes:'8 banks &times; 4 ports each (32 total). 6A per port &mdash; 24A max per bank terminal. Each bank has its own power terminal &mdash; 8 power inputs total. One PSU can be shared across multiple banks when combined load fits. Supports up to 8 SRx1 differential receivers (ports 33&ndash;64).' },
+      k16d:  { name:'K16D',     ports:16, banks:2, portsPerBank:8, maxAmpsPerBank:30, diffOutputs:0,
+        notes:'2 banks &times; 8 ports. Differential (RS485-style) data outputs &mdash; requires a matching receiver board at each pixel string end for long cable runs. Each &quot;port&quot; here already assumes a receiver at the far end.' },
+      k8d:   { name:'K8D',      ports:8,  banks:1, portsPerBank:8, maxAmpsPerBank:30, diffOutputs:0,
         notes:'1 bank &times; 8 ports. Differential data outputs &mdash; receiver boards required at pixel string ends.' },
-      k4:    { name:'K4',       ports:4,  banks:1, portsPerBank:4, ampsPerPort:6, maxAmpsPerBank:24,
-        notes:'1 bank &times; 4 ports. 6A per port &mdash; 24A max per bank terminal. Compact form factor.' },
+      k4:    { name:'K4',       ports:4,  banks:1, portsPerBank:4, ampsPerPort:6, maxAmpsPerBank:24, diffOutputs:2,
+        notes:'1 bank &times; 4 ports. 6A per port &mdash; 24A max per bank terminal. Compact form factor. Supports up to 2 SRx1 differential receivers.' },
     }
   },
   falcon: {
     brand: 'Falcon',
     models: {
-      f16v3: { name:'F16v3', ports:16, banks:4, portsPerBank:4, maxAmpsPerBank:20,
-        notes:'4 banks &times; 4 ports. Fully isolated power per bank &mdash; each bank can run a different voltage (5V, 12V, 24V). Runs FPP firmware; primary interface is wired Ethernet.' },
-      f16v4: { name:'F16v4', ports:16, banks:4, portsPerBank:4, maxAmpsPerBank:20,
-        notes:'4 banks &times; 4 ports. Updated power connectors and improved board layout over v3.' },
-      f48:   { name:'F48',   ports:48, banks:6, portsPerBank:8, maxAmpsPerBank:30,
-        notes:'6 banks &times; 8 ports. Designed for large permanent installations. Plan all power wiring carefully at this scale.' },
-      f4v3:  { name:'F4v3',  ports:4,  banks:1, portsPerBank:4, maxAmpsPerBank:20,
-        notes:'1 bank &times; 4 ports. Compact standalone or satellite/slave controller.' },
+      f16v3: { name:'F16v3', ports:16, banks:4, portsPerBank:4, maxAmpsPerBank:20, diffOutputs:4,
+        notes:'4 banks &times; 4 ports. Fully isolated power per bank &mdash; each bank can run a different voltage (5V, 12V, 24V). Runs FPP firmware; primary interface is wired Ethernet. Supports up to 4 SRx1 differential receivers.' },
+      f16v4: { name:'F16v4', ports:16, banks:4, portsPerBank:4, maxAmpsPerBank:20, diffOutputs:4,
+        notes:'4 banks &times; 4 ports. Updated power connectors and improved board layout over v3. Supports up to 4 SRx1 differential receivers (ports 17&ndash;32).' },
+      f48:   { name:'F48',   ports:48, banks:6, portsPerBank:8, maxAmpsPerBank:30, diffOutputs:8,
+        notes:'6 banks &times; 8 ports. Designed for large permanent installations. Supports up to 8 SRx1 differential receivers (ports 49&ndash;80). Plan all power wiring carefully at this scale.' },
+      f4v3:  { name:'F4v3',  ports:4,  banks:1, portsPerBank:4, maxAmpsPerBank:20, diffOutputs:1,
+        notes:'1 bank &times; 4 ports. Compact standalone or satellite/slave controller. Supports 1 SRx1 differential receiver.' },
     }
   },
   genius: {
@@ -5404,6 +5493,22 @@ const CONTROLLERS = {
         notes:'Dig-Octa Brainboard-32-8L + Power-7HC (High Current) distribution board: same 16 screw-terminal layout as Power-7 but doubled input capacity &mdash; 100A continuous. Intended for very large single-controller installs where splitting across multiple Brainboards would add complexity.' },
     }
   }
+};
+
+// ── Differential Smart Receiver Catalog ────────────────────────────────────
+// Receivers sit at the far end of a differential data run from a main
+// controller's smart port and expose their own set of local pixel ports.
+// They have their own PSU at the receiver location, so a receiver's load
+// does NOT count against the main controller's bank amp cap.
+const RECEIVERS = {
+  srx1v4: { brand: 'Falcon', name: 'SRx1 v4', ports: 4, ampsPerPort: 6, maxAmps: 24,
+    notes: '4-port differential smart receiver. Standard remote drop for Falcon &amp; Kulp smart ports.' },
+  srx1v5: { brand: 'Falcon', name: 'SRx1 v5', ports: 4, ampsPerPort: 6, maxAmps: 24,
+    notes: '4-port differential smart receiver, v5 refresh. Same footprint as v4 with updated power connectors.' },
+  sr16:   { brand: 'Falcon', name: 'SR16',    ports: 16, ampsPerPort: 6, maxAmps: 30,
+    notes: '16-port large smart receiver for high-density remote drops. Consumes multiple smart-port slots on the main controller.' },
+  sr32:   { brand: 'Falcon', name: 'SR32',    ports: 32, ampsPerPort: 6, maxAmps: 60,
+    notes: '32-port smart receiver for very large remote installations. Consumes multiple smart-port slots on the main controller.' }
 };
 
 // ── Controller UI helpers ──────────────────────────────────────────────────
@@ -7395,9 +7500,92 @@ const showPlanState = {
   clearController(ctrlKey) {
     const s = this._read();
     if (s.assignments) delete s.assignments[ctrlKey];
+    if (s.receivers)   delete s.receivers[ctrlKey];
+    this._write(s);
+  },
+  // ── Differential Receivers ──────────────────────────────────────────
+  // Stored as an ordered list per controller key:
+  //   s.receivers[ctrlKey] = ['srx1v5', 'srx1v4', 'sr16']  (indices 0..N-1)
+  // Port numbering: main 1..spec.ports, then each receiver's ports
+  // continue sequentially in list order.
+  getReceivers(ctrlKey) {
+    const s = this._read();
+    return (s.receivers && Array.isArray(s.receivers[ctrlKey])) ? s.receivers[ctrlKey] : [];
+  },
+  addReceiver(ctrlKey, receiverKey) {
+    const s = this._read();
+    if (!s.receivers) s.receivers = {};
+    if (!Array.isArray(s.receivers[ctrlKey])) s.receivers[ctrlKey] = [];
+    s.receivers[ctrlKey].push(receiverKey);
+    this._write(s);
+  },
+  removeReceiverAt(ctrlKey, index) {
+    const s = this._read();
+    if (!s.receivers || !Array.isArray(s.receivers[ctrlKey])) return;
+    const list = s.receivers[ctrlKey];
+    if (index < 0 || index >= list.length) return;
+    // Compute the port range this receiver owns so we can wipe assignments
+    // on it before removing. Also shift assignments from later receivers
+    // down to keep sequential numbering.
+    const spec = _ctrlSpecFromKey(ctrlKey);
+    if (spec) {
+      const removed = RECEIVERS[list[index]];
+      const removedCount = removed ? removed.ports : 0;
+      const removedStart = _receiverPortStart(spec, list, index);
+      if (s.assignments && s.assignments[ctrlKey]) {
+        const a = s.assignments[ctrlKey];
+        // Delete the removed receiver's ports.
+        for (let p = removedStart; p < removedStart + removedCount; p++) delete a[p];
+        // Shift all higher port numbers down by removedCount.
+        const movable = Object.keys(a)
+          .map(k => parseInt(k, 10))
+          .filter(p => p >= removedStart + removedCount)
+          .sort((x, y) => x - y);
+        movable.forEach(p => {
+          a[p - removedCount] = a[p];
+          delete a[p];
+        });
+      }
+    }
+    list.splice(index, 1);
+    this._write(s);
+  },
+  clearReceivers(ctrlKey) {
+    const s = this._read();
+    if (s.receivers) delete s.receivers[ctrlKey];
+    // Also wipe any assignments to receiver ports (keep main ports intact).
+    const spec = _ctrlSpecFromKey(ctrlKey);
+    if (spec && s.assignments && s.assignments[ctrlKey]) {
+      const a = s.assignments[ctrlKey];
+      Object.keys(a).forEach(k => {
+        if (parseInt(k, 10) > spec.ports) delete a[k];
+      });
+    }
     this._write(s);
   }
 };
+
+// Helpers used by the receiver math above and the renderer below.
+function _ctrlSpecFromKey(ctrlKey) {
+  const [brand, model] = (ctrlKey || '').split('.');
+  return (brand && model && CONTROLLERS[brand] && CONTROLLERS[brand].models[model]) || null;
+}
+function _receiverPortStart(spec, receiverList, index) {
+  let start = spec.ports + 1;
+  for (let i = 0; i < index; i++) {
+    const r = RECEIVERS[receiverList[i]];
+    start += r ? r.ports : 0;
+  }
+  return start;
+}
+function _totalPortsForController(spec, receiverList) {
+  let total = spec.ports;
+  for (let i = 0; i < receiverList.length; i++) {
+    const r = RECEIVERS[receiverList[i]];
+    total += r ? r.ports : 0;
+  }
+  return total;
+}
 
 // In-memory: which saved-string chip is currently selected (pending a
 // port click). Not persisted — resets on reload.
@@ -7559,14 +7747,23 @@ function spClearAllAssignments() {
 // consistency checks. Returns a plain object the renderer consumes.
 function computeShowPlanSummary(brand, spec, ctrlKey) {
   const assignments = showPlanState.getAssignments(ctrlKey);
+  const receivers = showPlanState.getReceivers(ctrlKey);
   const banks = Math.max(1, spec.banks || 1);
   const perBank = Math.max(1, spec.portsPerBank || spec.ports);
   const bankLoads = Array.from({ length: banks }, () => ({ peak: 0, rwu: 0, ports: 0 }));
+  // Precompute each receiver's port range so we can route assignments correctly.
+  const receiverRanges = receivers.map((rk, idx) => {
+    const r = RECEIVERS[rk];
+    if (!r) return null;
+    const start = _receiverPortStart(spec, receivers, idx);
+    return { idx, key: rk, rec: r, start, end: start + r.ports - 1,
+             load: { peak: 0, rwu: 0, ports: 0 } };
+  });
   let totalPx = 0, totalPeakA = 0, totalRwuA = 0, totalPS = 0, totalCircuits = 0;
-  const makers = new Map();    // maker string → count of ports
-  const families = new Map();  // family → count
-  const chips = new Map();     // chip label → count
-  const assignedList = [];     // [{ port, string, r, bank }]
+  const makers = new Map();
+  const families = new Map();
+  const chips = new Map();
+  const assignedList = [];     // [{ port, string, r, bank, receiverIdx?, receiverKey? }]
   let staleCount = 0;
   Object.entries(assignments).forEach(([portStr, stringId]) => {
     const port = parseInt(portStr, 10);
@@ -7574,10 +7771,25 @@ function computeShowPlanSummary(brand, spec, ctrlKey) {
     const s = savedStrings.get(stringId);
     if (!s) { staleCount++; return; }
     const r = s.resultSummary || {};
-    const bank = Math.min(banks - 1, Math.floor((port - 1) / perBank));
-    bankLoads[bank].peak += (r.mainFeedAmps || 0);
-    bankLoads[bank].rwu  += (r.rwuMainFeedAmps || 0);
-    bankLoads[bank].ports++;
+    // Main port or receiver port?
+    if (port <= spec.ports) {
+      const bank = Math.min(banks - 1, Math.floor((port - 1) / perBank));
+      bankLoads[bank].peak += (r.mainFeedAmps || 0);
+      bankLoads[bank].rwu  += (r.rwuMainFeedAmps || 0);
+      bankLoads[bank].ports++;
+      assignedList.push({ port, string: s, r, bank, kind: 'main' });
+    } else {
+      const slot = receiverRanges.find(rr => rr && port >= rr.start && port <= rr.end);
+      if (slot) {
+        slot.load.peak += (r.mainFeedAmps || 0);
+        slot.load.rwu  += (r.rwuMainFeedAmps || 0);
+        slot.load.ports++;
+        assignedList.push({ port, string: s, r, kind: 'receiver', receiverIdx: slot.idx, receiverKey: slot.key });
+      } else {
+        // No receiver covers this port — treat as orphan but still count totals.
+        assignedList.push({ port, string: s, r, kind: 'orphan' });
+      }
+    }
     totalPx       += (r.numPixels || 0);
     totalPeakA    += (r.mainFeedAmps || 0);
     totalRwuA     += (r.rwuMainFeedAmps || 0);
@@ -7589,15 +7801,22 @@ function computeShowPlanSummary(brand, spec, ctrlKey) {
     families.set(fam, (families.get(fam) || 0) + 1);
     const chip = r.pixelChipLabel || 'unknown';
     chips.set(chip, (chips.get(chip) || 0) + 1);
-    assignedList.push({ port, string: s, r, bank });
   });
   const bankOver = bankLoads.map((b, i) => {
     const cap = spec.maxAmpsPerBank;
     return cap && b.rwu > cap ? { bank: i + 1, rwu: b.rwu, cap } : null;
   }).filter(Boolean);
+  const receiverOver = receiverRanges.map(rr => {
+    if (!rr) return null;
+    const cap = rr.rec.maxAmps || 0;
+    return cap && rr.load.rwu > cap ? { idx: rr.idx + 1, name: `${rr.rec.brand} ${rr.rec.name}`, rwu: rr.load.rwu, cap } : null;
+  }).filter(Boolean);
+  const totalPorts = _totalPortsForController(spec, receivers);
   return {
     totalPx, totalPeakA, totalRwuA, totalPS, totalCircuits,
     bankLoads, bankOver,
+    receivers, receiverRanges, receiverOver,
+    totalPorts,
     makers, families, chips,
     assignedList, staleCount
   };
@@ -7617,15 +7836,15 @@ function buildSummaryHtml(brand, spec, ctrlKey) {
         <div class="sp-sum-stat"><div class="sp-sum-val">${sum.totalPeakA.toFixed(1)}<span class="sp-sum-unit">A</span></div><div class="sp-sum-lbl">peak white</div></div>
         <div class="sp-sum-stat"><div class="sp-sum-val">${sum.totalPS}</div><div class="sp-sum-lbl">PSU${sum.totalPS !== 1 ? 's' : ''}</div></div>
         <div class="sp-sum-stat"><div class="sp-sum-val">${sum.totalCircuits}</div><div class="sp-sum-lbl">AC circuit${sum.totalCircuits !== 1 ? 's' : ''}</div></div>
-        <div class="sp-sum-stat"><div class="sp-sum-val">${assignedCount}<span class="sp-sum-unit">/${spec.ports}</span></div><div class="sp-sum-lbl">ports used</div></div>
+        <div class="sp-sum-stat"><div class="sp-sum-val">${assignedCount}<span class="sp-sum-unit">/${sum.totalPorts}</span></div><div class="sp-sum-lbl">ports used</div></div>
       </div>
-      <div class="sp-sum-note">PSU count sums each string's standalone PSU need &mdash; some may be shared in practice when strings are physically near each other.</div>
+      <div class="sp-sum-note">PSU count sums each string's standalone PSU need &mdash; some may be shared in practice when strings are physically near each other.${sum.receivers.length > 0 ? ' Receivers have their own PSU at the far end, so their loads do NOT count against the main controller\'s bank caps.' : ''}</div>
     </div>
   `;
   // ── Bank load check ─────────────────────────────────────────────────
   const bankCard = `
     <div class="sp-sum-card">
-      <div class="sp-sum-title">Bank Load Check <span class="sp-sum-sublabel">(each bank must stay under ${spec.maxAmpsPerBank}A)</span></div>
+      <div class="sp-sum-title">Main Controller Bank Load Check <span class="sp-sum-sublabel">(each bank must stay under ${spec.maxAmpsPerBank}A)</span></div>
       <div class="sp-bank-check">
         ${sum.bankLoads.map((b, i) => {
           if (b.ports === 0) return `<div class="sp-bank-row sp-bank-row-empty"><span class="sp-bank-name">Bank ${i + 1}</span><span class="sp-bank-val">&mdash; unused</span></div>`;
@@ -7641,6 +7860,29 @@ function buildSummaryHtml(brand, spec, ctrlKey) {
       </div>
     </div>
   `;
+  // ── Receiver load check ─────────────────────────────────────────────
+  const receiverCard = sum.receiverRanges.some(rr => rr) ? `
+    <div class="sp-sum-card">
+      <div class="sp-sum-title">Receiver Load Check <span class="sp-sum-sublabel">(each receiver has its own PSU at the far end)</span></div>
+      <div class="sp-bank-check">
+        ${sum.receiverRanges.filter(Boolean).map(rr => {
+          const over = rr.rec.maxAmps && rr.load.rwu > rr.rec.maxAmps;
+          const empty = rr.load.ports === 0;
+          const statusCls = empty ? 'sp-bank-row-empty' : over ? 'sp-bank-row-over' : 'sp-bank-row-ok';
+          const icon = over ? '&#9888;' : '&#10003;';
+          const name = `Slot ${rr.idx + 1} — ${rr.rec.brand} ${rr.rec.name}`;
+          const val = empty
+            ? `<span class="sp-bank-val">&mdash; no ports assigned (ports ${rr.start}&ndash;${rr.end})</span>`
+            : `<span class="sp-bank-val"><strong>${rr.load.rwu.toFixed(1)}A</strong> RWU across ${rr.load.ports} port${rr.load.ports !== 1 ? 's' : ''} (peak ${rr.load.peak.toFixed(1)}A) of ${rr.rec.maxAmps}A cap</span>`;
+          const status = empty ? '' : `<span class="sp-bank-status">${icon} ${over ? 'over cap' : 'OK'}</span>`;
+          return `<div class="sp-bank-row ${statusCls}">
+            <span class="sp-bank-name">${name}</span>
+            ${val}
+            ${status}
+          </div>`;
+        }).join('')}
+      </div>
+    </div>` : '';
   // ── Mixing detection ────────────────────────────────────────────────
   const mixWarnings = [];
   if (sum.makers.size > 1) {
@@ -7691,12 +7933,39 @@ function buildSummaryHtml(brand, spec, ctrlKey) {
       ${sum.bankOver.map(b => `Bank ${b.bank}: ${b.rwu.toFixed(1)}A &gt; ${b.cap}A cap.`).join(' ')}
       Redistribute strings across banks, or add more PSU/fuse margin.
     </div>` : '';
+  const recvOverBanner = sum.receiverOver.length > 0 ? `
+    <div class="sp-over-banner">
+      <strong>&#9888; ${sum.receiverOver.length} receiver${sum.receiverOver.length !== 1 ? 's are' : ' is'} over capacity.</strong>
+      ${sum.receiverOver.map(r => `${r.name} (slot ${r.idx}): ${r.rwu.toFixed(1)}A &gt; ${r.cap}A cap.`).join(' ')}
+      Each receiver has its own PSU &mdash; scale that PSU up, or redistribute ports to another receiver slot.
+    </div>` : '';
   const staleBanner = sum.staleCount > 0 ? `
     <div class="sp-over-banner sp-over-banner-warn">
       <strong>&#9432; ${sum.staleCount} port${sum.staleCount !== 1 ? 's reference' : ' references'} a deleted saved string.</strong>
       Those ports will render as empty until you reassign them.
     </div>` : '';
-  return overBanner + staleBanner + totalsCard + bankCard + mixCard;
+  return overBanner + recvOverBanner + staleBanner + totalsCard + bankCard + receiverCard + mixCard;
+}
+
+// A single port card used both for main-controller ports and receiver ports.
+function _buildPortCardHtml(portNum, assignments) {
+  const stringId = assignments[portNum];
+  const s = stringId ? savedStrings.get(stringId) : null;
+  const r = s?.resultSummary || {};
+  const isEmpty = !s;
+  const stats = isEmpty ? '' : [
+    r.numPixels ? `${r.numPixels}px` : null,
+    r.rwuMainFeedAmps != null ? `${r.rwuMainFeedAmps.toFixed(1)}A` : null,
+    r.pixelChipLabel || null
+  ].filter(Boolean).join(' · ');
+  return `
+    <div class="sp-port ${isEmpty ? 'sp-port-empty' : 'sp-port-filled'}" onclick="spClickPort(${portNum})" title="${isEmpty ? 'Click to assign selected string' : 'Click to unassign'}">
+      <div class="sp-port-num">P${portNum}</div>
+      ${isEmpty
+        ? `<div class="sp-port-plus">+</div><div class="sp-port-hint">empty</div>`
+        : `<div class="sp-port-nick">${_escHtml(s.nickname)}</div>
+           ${stats ? `<div class="sp-port-stats">${_escHtml(stats)}</div>` : ''}`}
+    </div>`;
 }
 
 function buildPortGridHtml(brand, spec, ctrlKey) {
@@ -7704,36 +7973,116 @@ function buildPortGridHtml(brand, spec, ctrlKey) {
   const banks   = Math.max(1, spec.banks || 1);
   const perBank = Math.max(1, spec.portsPerBank || spec.ports);
   const total   = spec.ports;
-  let html = '<div class="sp-port-grid">';
+  let html = `<div class="sp-section-head">Main Controller Ports <span class="sp-section-sub">(ports 1&ndash;${total})</span></div>`;
+  html += '<div class="sp-port-grid">';
   for (let b = 0; b < banks; b++) {
     html += `<div class="sp-bank"><div class="sp-bank-label">Bank ${b + 1}</div><div class="sp-bank-ports">`;
     for (let p = 0; p < perBank; p++) {
       const portNum = b * perBank + p + 1;
       if (portNum > total) break;
-      const stringId = assignments[portNum];
-      const s = stringId ? savedStrings.get(stringId) : null;
-      const r = s?.resultSummary || {};
-      const isEmpty = !s;
-      const stats = isEmpty
-        ? ''
-        : [
-            r.numPixels ? `${r.numPixels}px` : null,
-            r.rwuMainFeedAmps != null ? `${r.rwuMainFeedAmps.toFixed(1)}A` : null,
-            r.pixelChipLabel || null
-          ].filter(Boolean).join(' · ');
-      html += `
-        <div class="sp-port ${isEmpty ? 'sp-port-empty' : 'sp-port-filled'}" onclick="spClickPort(${portNum})" title="${isEmpty ? 'Click to assign selected string' : 'Click to unassign'}">
-          <div class="sp-port-num">P${portNum}</div>
-          ${isEmpty
-            ? `<div class="sp-port-plus">+</div><div class="sp-port-hint">empty</div>`
-            : `<div class="sp-port-nick">${_escHtml(s.nickname)}</div>
-               ${stats ? `<div class="sp-port-stats">${_escHtml(stats)}</div>` : ''}`}
-        </div>`;
+      html += _buildPortCardHtml(portNum, assignments);
     }
     html += '</div></div>';
   }
   html += '</div>';
+  // Receiver sections follow the main grid.
+  html += buildReceiversHtml(brand, spec, ctrlKey);
   return html;
+}
+
+function buildReceiversHtml(brand, spec, ctrlKey) {
+  const diffCap = Math.max(0, spec.diffOutputs || 0);
+  const receivers = showPlanState.getReceivers(ctrlKey);
+  if (diffCap === 0 && receivers.length === 0) return '';  // controller doesn't support receivers
+  const assignments = showPlanState.getAssignments(ctrlKey);
+  const canAddMore = receivers.length < diffCap;
+  const receiverOptions = Object.entries(RECEIVERS)
+    .map(([k, r]) => `<option value="${_escHtml(k)}">${_escHtml(r.brand)} ${_escHtml(r.name)} (${r.ports} ports)</option>`)
+    .join('');
+  let html = `<div class="sp-section-head sp-section-head-recv">
+    Differential Receivers
+    <span class="sp-section-sub">${receivers.length} of ${diffCap} slots used</span>
+  </div>`;
+  if (receivers.length === 0 && diffCap === 0) {
+    html += `<div class="sp-recv-empty">This controller does not support differential receivers.</div>`;
+    return html;
+  }
+  if (receivers.length === 0) {
+    html += `<div class="sp-recv-empty">
+      No receivers attached yet. This controller supports up to <strong>${diffCap}</strong>
+      smart receivers &mdash; each adds remote pixel ports with its own PSU at the far end of a differential data run.
+    </div>`;
+  }
+  // Each attached receiver as its own panel.
+  receivers.forEach((rk, idx) => {
+    const rec = RECEIVERS[rk];
+    if (!rec) {
+      html += `<div class="sp-recv-panel sp-recv-panel-bad">
+        <div class="sp-recv-head">
+          <strong>Slot ${idx + 1}:</strong> unknown receiver type &quot;${_escHtml(rk)}&quot;
+          <button class="sp-link-btn" onclick="spRemoveReceiver(${idx})">Remove</button>
+        </div>
+      </div>`;
+      return;
+    }
+    const start = _receiverPortStart(spec, receivers, idx);
+    const end   = start + rec.ports - 1;
+    html += `<div class="sp-recv-panel">
+      <div class="sp-recv-head">
+        <div class="sp-recv-title">
+          <span class="sp-recv-slot">Slot ${idx + 1}</span>
+          <strong>${_escHtml(rec.brand)} ${_escHtml(rec.name)}</strong>
+          <span class="sp-recv-range">ports ${start}&ndash;${end}</span>
+        </div>
+        <button class="sp-link-btn" onclick="spRemoveReceiver(${idx})" title="Detach this receiver (clears its port assignments)">Remove</button>
+      </div>
+      <div class="sp-recv-sub">${rec.notes} &bull; ${rec.ampsPerPort ? rec.ampsPerPort + 'A/port · ' : ''}max ${rec.maxAmps}A at the receiver's PSU</div>
+      <div class="sp-port-grid"><div class="sp-bank"><div class="sp-bank-label">Receiver ports</div><div class="sp-bank-ports">`;
+    for (let p = 0; p < rec.ports; p++) {
+      html += _buildPortCardHtml(start + p, assignments);
+    }
+    html += `</div></div></div>
+    </div>`;
+  });
+  // "Add receiver" picker.
+  if (canAddMore) {
+    html += `<div class="sp-recv-add">
+      <label>Add receiver:</label>
+      <select id="spAddRecvSelect">${receiverOptions}</select>
+      <button class="pdf-btn" onclick="spAddReceiver()">Attach</button>
+    </div>`;
+  } else if (receivers.length > 0) {
+    html += `<div class="sp-recv-add-full">All ${diffCap} smart-port slots in use.</div>`;
+  }
+  return html;
+}
+
+function spAddReceiver() {
+  const ctrlKey = _spCurrentCtrlKey();
+  if (!ctrlKey) return;
+  const spec = _ctrlSpecFromKey(ctrlKey);
+  if (!spec) return;
+  const sel = document.getElementById('spAddRecvSelect');
+  const key = sel && sel.value;
+  if (!key || !RECEIVERS[key]) return;
+  const current = showPlanState.getReceivers(ctrlKey);
+  if (current.length >= (spec.diffOutputs || 0)) {
+    alert('No free smart-port slots on this controller.');
+    return;
+  }
+  showPlanState.addReceiver(ctrlKey, key);
+  renderShowPlanView();
+}
+
+function spRemoveReceiver(index) {
+  const ctrlKey = _spCurrentCtrlKey();
+  if (!ctrlKey) return;
+  const list = showPlanState.getReceivers(ctrlKey);
+  const rec = RECEIVERS[list[index]];
+  const label = rec ? `${rec.brand} ${rec.name}` : 'this receiver';
+  if (!confirm(`Remove ${label}? Any port assignments on it will be cleared, and later receivers will shift down in numbering.`)) return;
+  showPlanState.removeReceiverAt(ctrlKey, index);
+  renderShowPlanView();
 }
 
 function spDeleteString(id, ev) {
@@ -7759,6 +8108,8 @@ function renderShowPlanView() {
     return;
   }
   const ctrlKey = `${brand}.${key}`;
+  const receivers = showPlanState.getReceivers(ctrlKey);
+  const totalPorts = _totalPortsForController(spec, receivers);
   const assignCount = Object.keys(showPlanState.getAssignments(ctrlKey)).length;
   const selMsg = _spSelectedStringId
     ? (() => {
@@ -7794,7 +8145,7 @@ function renderShowPlanView() {
     <div class="sp-ctrl-header">
       <div class="sp-ctrl-title">${_escHtml(CONTROLLERS[brand].brand)} ${_escHtml(spec.name)}</div>
       <div class="sp-ctrl-sub">${spec.ports} ports &bull; ${spec.banks} bank${spec.banks !== 1 ? 's' : ''} &bull; ${spec.portsPerBank} ports/bank${spec.ampsPerPort ? ` &bull; ${spec.ampsPerPort}A/port` : ''} &bull; max ${spec.maxAmpsPerBank}A/bank</div>
-      <div class="sp-ctrl-meta">${assignCount} of ${spec.ports} ports assigned${assignCount > 0 ? ` &bull; <button class="sp-link-btn" onclick="spClearAllAssignments()">Clear all</button>` : ''}</div>
+      <div class="sp-ctrl-meta">${assignCount} of ${totalPorts} ports assigned${receivers.length > 0 ? ` (${spec.ports} main + ${totalPorts - spec.ports} via ${receivers.length} receiver${receivers.length !== 1 ? 's' : ''})` : ''}${assignCount > 0 ? ` &bull; <button class="sp-link-btn" onclick="spClearAllAssignments()">Clear all</button>` : ''}</div>
     </div>
     ${selMsg}
     ${buildPortGridHtml(brand, spec, ctrlKey)}
@@ -7813,7 +8164,14 @@ function spGenerateDesignDoc(brand, spec, ctrlKey) {
   const brandName = CONTROLLERS[brand].brand;
   const now = new Date().toISOString().split('T')[0];
   const notesPlain = spec.notes.replace(/<[^>]+>/g, '').replace(/&[^;]+;/g, c => (
-    c === '&times;' ? 'x' : c === '&mdash;' ? '—' : c === '&bull;' ? '·' : c
+    c === '&times;' ? 'x'
+    : c === '&mdash;' ? '—'
+    : c === '&ndash;' ? '–'
+    : c === '&bull;' ? '·'
+    : c === '&quot;' ? '"'
+    : c === '&amp;' ? '&'
+    : c === '&nbsp;' ? ' '
+    : c
   ));
   const out = [];
   out.push(`# Show Plan — ${brandName} ${spec.name}`);
@@ -7833,22 +8191,35 @@ function spGenerateDesignDoc(brand, spec, ctrlKey) {
   out.push(`- **Peak-white draw:** ${sum.totalPeakA.toFixed(1)}A`);
   out.push(`- **PSUs (sum of per-string):** ${sum.totalPS}`);
   out.push(`- **AC circuits (sum of per-string):** ${sum.totalCircuits}`);
-  out.push(`- **Ports used:** ${sum.assignedList.length} of ${spec.ports}`);
+  out.push(`- **Ports used:** ${sum.assignedList.length} of ${sum.totalPorts} (${spec.ports} main${sum.receivers.length ? ` + ${sum.totalPorts - spec.ports} via ${sum.receivers.length} receiver${sum.receivers.length !== 1 ? 's' : ''}` : ''})`);
   out.push(``);
+  if (sum.receivers.length > 0) {
+    out.push(`## Differential Receivers`);
+    sum.receiverRanges.filter(Boolean).forEach(rr => {
+      out.push(`- **Slot ${rr.idx + 1}:** ${rr.rec.brand} ${rr.rec.name} · ports ${rr.start}–${rr.end} · max ${rr.rec.maxAmps}A · own PSU at receiver`);
+    });
+    out.push(``);
+  }
   out.push(`## Port Assignments`);
   out.push(``);
   if (sum.assignedList.length === 0) {
     out.push(`_No ports assigned yet._`);
   } else {
-    out.push(`| Port | Bank | Nickname | Pixels | V | RWU A | Peak A | Chip | Family | Maker |`);
-    out.push(`|-----:|-----:|----------|-------:|--:|------:|-------:|------|--------|-------|`);
+    out.push(`| Port | Where | Nickname | Pixels | V | RWU A | Peak A | Chip | Family | Maker |`);
+    out.push(`|-----:|-------|----------|-------:|--:|------:|-------:|------|--------|-------|`);
     sum.assignedList.slice().sort((a, b) => a.port - b.port).forEach(a => {
       const r = a.r;
-      out.push(`| ${a.port} | ${a.bank + 1} | ${a.string.nickname} | ${r.numPixels || '?'} | ${r.VOLTS || '?'}V | ${(r.rwuMainFeedAmps || 0).toFixed(1)} | ${(r.mainFeedAmps || 0).toFixed(1)} | ${r.pixelChipLabel || '?'} | ${r.pixelFamily || '?'} | ${r.pixelMaker || '—'} |`);
+      let where;
+      if (a.kind === 'main') where = `Main bank ${a.bank + 1}`;
+      else if (a.kind === 'receiver') {
+        const rec = RECEIVERS[a.receiverKey];
+        where = `Slot ${a.receiverIdx + 1} (${rec ? rec.name : '?'})`;
+      } else where = 'orphan';
+      out.push(`| ${a.port} | ${where} | ${a.string.nickname} | ${r.numPixels || '?'} | ${r.VOLTS || '?'}V | ${(r.rwuMainFeedAmps || 0).toFixed(1)} | ${(r.mainFeedAmps || 0).toFixed(1)} | ${r.pixelChipLabel || '?'} | ${r.pixelFamily || '?'} | ${r.pixelMaker || '—'} |`);
     });
   }
   out.push(``);
-  out.push(`## Bank Load Check (cap ${spec.maxAmpsPerBank}A RWU)`);
+  out.push(`## Main Controller Bank Load Check (cap ${spec.maxAmpsPerBank}A RWU)`);
   sum.bankLoads.forEach((b, i) => {
     if (b.ports === 0) {
       out.push(`- **Bank ${i + 1}:** unused`);
@@ -7858,6 +8229,18 @@ function spGenerateDesignDoc(brand, spec, ctrlKey) {
     }
   });
   out.push(``);
+  if (sum.receiverRanges.some(rr => rr)) {
+    out.push(`## Receiver Load Check (each has its own PSU)`);
+    sum.receiverRanges.filter(Boolean).forEach(rr => {
+      if (rr.load.ports === 0) {
+        out.push(`- **Slot ${rr.idx + 1} — ${rr.rec.brand} ${rr.rec.name}:** no ports assigned`);
+      } else {
+        const over = rr.rec.maxAmps && rr.load.rwu > rr.rec.maxAmps;
+        out.push(`- **Slot ${rr.idx + 1} — ${rr.rec.brand} ${rr.rec.name}:** ${rr.load.rwu.toFixed(1)}A RWU across ${rr.load.ports} port${rr.load.ports !== 1 ? 's' : ''} (peak ${rr.load.peak.toFixed(1)}A) of ${rr.rec.maxAmps}A cap — ${over ? '⚠ OVER CAP' : '✓ OK'}`);
+      }
+    });
+    out.push(``);
+  }
   // Mixing warnings
   const warns = [];
   if (sum.makers.size > 1) {
@@ -7915,11 +8298,13 @@ function spExportPlanJson() {
   const assignments = showPlanState.getAssignments(ctrlKey);
   const stringIds = Array.from(new Set(Object.values(assignments)));
   const strings = stringIds.map(id => savedStrings.get(id)).filter(Boolean);
+  const receivers = showPlanState.getReceivers(ctrlKey);
   const payload = {
     kind: 'pixelCalcShowPlan',
     version: 1,
     exportedAt: new Date().toISOString(),
     controller: { brand, model: key },
+    receivers,
     assignments,
     strings
   };
@@ -7973,14 +8358,22 @@ function spImportPlanJson() {
           onSpModelChange();
         }
       }
-      // Apply assignments to the selected controller.
-      if (data.controller && data.controller.brand && data.controller.model && data.assignments) {
+      // Apply controller composition: receivers first (so assignments
+      // can reference receiver-port numbers), then assignments.
+      if (data.controller && data.controller.brand && data.controller.model) {
         const ctrlKey = `${data.controller.brand}.${data.controller.model}`;
         showPlanState.clearController(ctrlKey);
-        Object.entries(data.assignments).forEach(([port, sid]) => {
-          const p = parseInt(port, 10);
-          if (p > 0 && sid) showPlanState.assign(ctrlKey, p, sid);
-        });
+        if (Array.isArray(data.receivers)) {
+          data.receivers.forEach(rk => {
+            if (rk && RECEIVERS[rk]) showPlanState.addReceiver(ctrlKey, rk);
+          });
+        }
+        if (data.assignments) {
+          Object.entries(data.assignments).forEach(([port, sid]) => {
+            const p = parseInt(port, 10);
+            if (p > 0 && sid) showPlanState.assign(ctrlKey, p, sid);
+          });
+        }
       }
       renderShowPlanView();
       alert(`Imported successfully. Added ${added} new saved string${added !== 1 ? 's' : ''}.`);
