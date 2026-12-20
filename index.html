@@ -2320,6 +2320,19 @@ function _currentTabKey() {
 
 function buildShareUrl() {
   const payload = { v: 1, tab: _currentTabKey(), s: _collectSidebarState() };
+  // For the Show Planning tab, also carry the port-assignment refs so the
+  // recipient opens the same composition. We carry ONLY refs (stringId),
+  // not the full saved strings — if the recipient lacks a referenced
+  // string, that port renders as stale. For true portability use the
+  // Export Plan JSON button.
+  if (payload.tab === 'showplan') {
+    const brand = document.getElementById('spCtrlBrand')?.value;
+    const key   = document.getElementById('spCtrlModel')?.value;
+    if (brand && key) {
+      const ctrlKey = `${brand}.${key}`;
+      payload.sp = { assignments: showPlanState.getAssignments(ctrlKey) };
+    }
+  }
   const json = JSON.stringify(payload);
   // URL-safe base64 of UTF-8 bytes
   const encoded = btoa(unescape(encodeURIComponent(json)))
@@ -2361,6 +2374,24 @@ function _applyPayload(payload) {
   if (typeof _syncDependentUI === 'function') _syncDependentUI();
   // Pass 3: re-apply so secondary-dropdown values stick now that options exist.
   _applySidebarState(payload.s);
+  // Show Plan assignments (refs only — if recipient lacks a string, it stales).
+  if (payload.tab === 'showplan' && payload.sp && payload.sp.assignments) {
+    const brand = payload.s.spCtrlBrand;
+    const key   = payload.s.spCtrlModel;
+    if (brand && key) {
+      const ctrlKey = `${brand}.${key}`;
+      // Replace this controller's assignments entirely so share-link is
+      // the source of truth for that controller on open.
+      showPlanState.clearController(ctrlKey);
+      Object.entries(payload.sp.assignments).forEach(([port, sid]) => {
+        const p = parseInt(port, 10);
+        if (p > 0 && sid) showPlanState.assign(ctrlKey, p, sid);
+      });
+      if (typeof renderShowPlanView === 'function') {
+        try { renderShowPlanView(); } catch (e) { /* non-fatal */ }
+      }
+    }
+  }
   // Persist and clear hash so a refresh uses the restored state via cache.
   saveFormCache();
   history.replaceState(null, '', location.pathname + location.search);
@@ -7598,7 +7629,27 @@ function renderShowPlanView() {
     : (assignCount === 0
         ? '<div class="sp-hint-banner">Click a saved string in the sidebar, then click a port here to assign it.</div>'
         : '');
+  const exportToolbar = `
+    <div class="result-toolbar">
+      <button class="pdf-btn" onclick="savePdf('spResults','show-plan')" title="Save the full Show Planning page as a PDF">
+        <span class="pdf-btn-icon">&#128196;</span> Save as PDF
+      </button>
+      <button class="pdf-btn" onclick="spCopyDesignDoc(this)" title="Copy a Markdown-style LLD/HLD design doc for your show">
+        <span class="pdf-btn-icon">&#128196;</span> Copy Design Doc
+      </button>
+      <button class="pdf-btn" onclick="copyBuildLink(this)" title="Copy a shareable URL (refs only — recipients need the saved strings)">
+        <span class="pdf-btn-icon">&#128279;</span> Copy Build Link
+      </button>
+      <button class="pdf-btn" onclick="spExportPlanJson()" title="Download a JSON file that carries the controller, assignments, and referenced saved strings">
+        <span class="pdf-btn-icon">&#128229;</span> Export Plan JSON
+      </button>
+      <button class="pdf-btn" onclick="spImportPlanJson()" title="Import a Show Plan JSON exported from this tool">
+        <span class="pdf-btn-icon">&#128228;</span> Import Plan JSON
+      </button>
+    </div>
+  `;
   r.innerHTML = `
+    ${exportToolbar}
     <div class="sp-ctrl-header">
       <div class="sp-ctrl-title">${_escHtml(CONTROLLERS[brand].brand)} ${_escHtml(spec.name)}</div>
       <div class="sp-ctrl-sub">${spec.ports} ports &bull; ${spec.banks} bank${spec.banks !== 1 ? 's' : ''} &bull; ${spec.portsPerBank} ports/bank${spec.ampsPerPort ? ` &bull; ${spec.ampsPerPort}A/port` : ''} &bull; max ${spec.maxAmpsPerBank}A/bank</div>
@@ -7612,6 +7663,189 @@ function renderShowPlanView() {
 
 function calculateShowPlan() {
   renderShowPlanView();
+}
+
+// ── Design doc (LLD/HLD) generator ────────────────────────────────────────
+function spGenerateDesignDoc(brand, spec, ctrlKey) {
+  const sum = computeShowPlanSummary(brand, spec, ctrlKey);
+  const brandName = CONTROLLERS[brand].brand;
+  const now = new Date().toISOString().split('T')[0];
+  const notesPlain = spec.notes.replace(/<[^>]+>/g, '').replace(/&[^;]+;/g, c => (
+    c === '&times;' ? 'x' : c === '&mdash;' ? '—' : c === '&bull;' ? '·' : c
+  ));
+  const out = [];
+  out.push(`# Show Plan — ${brandName} ${spec.name}`);
+  out.push(``);
+  out.push(`Generated ${now} by Pixel Power Calculator`);
+  out.push(``);
+  out.push(`## Controller`);
+  out.push(`- **Hardware:** ${brandName} ${spec.name}`);
+  out.push(`- **Capacity:** ${spec.ports} ports · ${spec.banks} bank${spec.banks !== 1 ? 's' : ''} · ${spec.portsPerBank} ports/bank`);
+  if (spec.ampsPerPort) out.push(`- **Per-port cap:** ${spec.ampsPerPort}A`);
+  out.push(`- **Per-bank cap:** ${spec.maxAmpsPerBank}A`);
+  out.push(`- **Notes:** ${notesPlain}`);
+  out.push(``);
+  out.push(`## Show Totals`);
+  out.push(`- **Total pixels:** ${sum.totalPx.toLocaleString()}`);
+  out.push(`- **RWU draw:** ${sum.totalRwuA.toFixed(1)}A`);
+  out.push(`- **Peak-white draw:** ${sum.totalPeakA.toFixed(1)}A`);
+  out.push(`- **PSUs (sum of per-string):** ${sum.totalPS}`);
+  out.push(`- **AC circuits (sum of per-string):** ${sum.totalCircuits}`);
+  out.push(`- **Ports used:** ${sum.assignedList.length} of ${spec.ports}`);
+  out.push(``);
+  out.push(`## Port Assignments`);
+  out.push(``);
+  if (sum.assignedList.length === 0) {
+    out.push(`_No ports assigned yet._`);
+  } else {
+    out.push(`| Port | Bank | Nickname | Pixels | V | RWU A | Peak A | Chip | Family | Maker |`);
+    out.push(`|-----:|-----:|----------|-------:|--:|------:|-------:|------|--------|-------|`);
+    sum.assignedList.slice().sort((a, b) => a.port - b.port).forEach(a => {
+      const r = a.r;
+      out.push(`| ${a.port} | ${a.bank + 1} | ${a.string.nickname} | ${r.numPixels || '?'} | ${r.VOLTS || '?'}V | ${(r.rwuMainFeedAmps || 0).toFixed(1)} | ${(r.mainFeedAmps || 0).toFixed(1)} | ${r.pixelChipLabel || '?'} | ${r.pixelFamily || '?'} | ${r.pixelMaker || '—'} |`);
+    });
+  }
+  out.push(``);
+  out.push(`## Bank Load Check (cap ${spec.maxAmpsPerBank}A RWU)`);
+  sum.bankLoads.forEach((b, i) => {
+    if (b.ports === 0) {
+      out.push(`- **Bank ${i + 1}:** unused`);
+    } else {
+      const over = spec.maxAmpsPerBank && b.rwu > spec.maxAmpsPerBank;
+      out.push(`- **Bank ${i + 1}:** ${b.rwu.toFixed(1)}A RWU across ${b.ports} port${b.ports !== 1 ? 's' : ''} (peak ${b.peak.toFixed(1)}A) — ${over ? '⚠ OVER CAP' : '✓ OK'}`);
+    }
+  });
+  out.push(``);
+  // Mixing warnings
+  const warns = [];
+  if (sum.makers.size > 1) {
+    const makers = Array.from(sum.makers.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([m, c]) => `${m} (${c})`).join(', ');
+    warns.push(`⚠ **Mixed makers:** ${makers} — expect subtle color-bin/firmware shifts between strings.`);
+  }
+  if (sum.families.size > 1) {
+    const fams = Array.from(sum.families.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([f, c]) => `${f} (${c})`).join(', ');
+    warns.push(`⚠ **Mixed families:** ${fams} — mixed shapes diffuse light differently.`);
+  }
+  const chipKeys = Array.from(sum.chips.keys()).filter(k => k && k !== 'Other' && k !== 'unknown');
+  if (new Set(chipKeys).size > 1) {
+    const chipStr = Array.from(sum.chips.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([c, n]) => `${c} (${n})`).join(', ');
+    warns.push(`⚠ **Mixed chips:** ${chipStr} — per-port FPS ceilings differ.`);
+  }
+  if (warns.length > 0) {
+    out.push(`## Consistency Flags`);
+    warns.forEach(w => out.push(`- ${w}`));
+    out.push(``);
+  }
+  return out.join('\n');
+}
+
+async function spCopyDesignDoc(btn) {
+  const brand = document.getElementById('spCtrlBrand').value;
+  const key   = document.getElementById('spCtrlModel').value;
+  if (!brand || !key) return;
+  const spec = CONTROLLERS[brand].models[key];
+  const ctrlKey = `${brand}.${key}`;
+  const text = spGenerateDesignDoc(brand, spec, ctrlKey);
+  try {
+    await navigator.clipboard.writeText(text);
+    if (btn) {
+      const orig = btn.innerHTML;
+      btn.innerHTML = '&#10003; Design doc copied!';
+      btn.disabled = true;
+      setTimeout(() => { btn.innerHTML = orig; btn.disabled = false; }, 2000);
+    }
+  } catch (e) {
+    window.prompt('Copy the design doc (Ctrl+C):', text);
+  }
+}
+
+function spExportPlanJson() {
+  const brand = document.getElementById('spCtrlBrand').value;
+  const key   = document.getElementById('spCtrlModel').value;
+  if (!brand || !key) { alert('Pick a controller first.'); return; }
+  const ctrlKey = `${brand}.${key}`;
+  const assignments = showPlanState.getAssignments(ctrlKey);
+  const stringIds = Array.from(new Set(Object.values(assignments)));
+  const strings = stringIds.map(id => savedStrings.get(id)).filter(Boolean);
+  const payload = {
+    kind: 'pixelCalcShowPlan',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    controller: { brand, model: key },
+    assignments,
+    strings
+  };
+  const json = JSON.stringify(payload, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `show-plan-${brand}-${key}-${new Date().toISOString().split('T')[0]}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function spImportPlanJson() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'application/json,.json';
+  input.onchange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      let data;
+      try { data = JSON.parse(ev.target.result); }
+      catch (err) { alert('Could not parse JSON: ' + err.message); return; }
+      if (!data || data.kind !== 'pixelCalcShowPlan' || data.version !== 1) {
+        alert('This file does not look like a Pixel Power Show Plan export.');
+        return;
+      }
+      // Merge referenced saved strings (preserving IDs), skipping duplicates.
+      const existing = savedStrings.list();
+      const existingIds = new Set(existing.map(s => s.id));
+      let added = 0;
+      (data.strings || []).forEach(s => {
+        if (s && s.id && !existingIds.has(s.id)) {
+          existing.push(s);
+          existingIds.add(s.id);
+          added++;
+        }
+      });
+      try {
+        const clipped = existing.slice(-SAVED_STRINGS_CAP);
+        localStorage.setItem(SAVED_STRINGS_KEY, JSON.stringify({ version: 1, strings: clipped }));
+      } catch (e2) { /* silent */ }
+      // Apply controller selection.
+      if (data.controller && data.controller.brand && CONTROLLERS[data.controller.brand]) {
+        document.getElementById('spCtrlBrand').value = data.controller.brand;
+        onSpBrandChange();
+        if (data.controller.model && CONTROLLERS[data.controller.brand].models[data.controller.model]) {
+          document.getElementById('spCtrlModel').value = data.controller.model;
+          onSpModelChange();
+        }
+      }
+      // Apply assignments to the selected controller.
+      if (data.controller && data.controller.brand && data.controller.model && data.assignments) {
+        const ctrlKey = `${data.controller.brand}.${data.controller.model}`;
+        showPlanState.clearController(ctrlKey);
+        Object.entries(data.assignments).forEach(([port, sid]) => {
+          const p = parseInt(port, 10);
+          if (p > 0 && sid) showPlanState.assign(ctrlKey, p, sid);
+        });
+      }
+      renderShowPlanView();
+      alert(`Imported successfully. Added ${added} new saved string${added !== 1 ? 's' : ''}.`);
+    };
+    reader.readAsText(file);
+  };
+  input.click();
 }
 
 (function initShowPlanMode() {
