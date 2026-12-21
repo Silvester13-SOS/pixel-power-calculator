@@ -633,6 +633,19 @@
     margin-top: 4px; margin-bottom: 10px;
     font-size: .72rem; color: var(--muted); line-height: 1.5;
   }
+  .sp-recv-estimate {
+    display: inline-block;
+    padding: 1px 6px;
+    margin-left: 2px;
+    border-radius: 3px;
+    background: rgba(234, 179, 8, 0.12);
+    color: #a16207;
+    font-size: .68rem;
+    font-weight: 600;
+    cursor: help;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
   .sp-recv-add {
     margin-top: 12px;
     padding: 10px 14px;
@@ -5453,13 +5466,19 @@ const CONTROLLERS = {
     brand: 'Falcon',
     models: {
       f16v3: { name:'F16v3', ports:16, banks:4, portsPerBank:4, maxAmpsPerBank:20, diffOutputs:4,
-        notes:'4 banks &times; 4 ports. Fully isolated power per bank &mdash; each bank can run a different voltage (5V, 12V, 24V). Runs FPP firmware; primary interface is wired Ethernet. Supports up to 4 SRx1 differential receivers.' },
+        notes:'4 banks &times; 4 ports. Fully isolated power per bank &mdash; each bank can run a different voltage (5V, 12V, 24V). Runs FPP firmware; primary interface is wired Ethernet. Up to 4 differential smart-port chains with the Differential Expansion Board.' },
       f16v4: { name:'F16v4', ports:16, banks:4, portsPerBank:4, maxAmpsPerBank:20, diffOutputs:4,
-        notes:'4 banks &times; 4 ports. Updated power connectors and improved board layout over v3. Supports up to 4 SRx1 differential receivers (ports 17&ndash;32).' },
-      f48:   { name:'F48',   ports:48, banks:6, portsPerBank:8, maxAmpsPerBank:30, diffOutputs:8,
-        notes:'6 banks &times; 8 ports. Designed for large permanent installations. Supports up to 8 SRx1 differential receivers (ports 49&ndash;80). Plan all power wiring carefully at this scale.' },
+        notes:'4 banks &times; 4 ports. Updated power connectors and improved board layout over v3. Up to 4 differential smart-port chains with the Differential Expansion Board (ports 17+).' },
+      f16v5: { name:'F16v5', ports:16, banks:4, portsPerBank:4, maxAmpsPerBank:20, diffOutputs:4,
+        notes:'4 banks &times; 4 ports. v5 refresh of the F16v4 with updated electronics. Up to 4 differential smart-port chains with the Differential Expansion Board (ports 17+).' },
+      f48:   { name:'F48',   ports:48, banks:6, portsPerBank:8, maxAmpsPerBank:30, diffOutputs:12,
+        notes:'6 banks &times; 8 ports. Designed for large permanent installations. Up to 12 differential smart-port chains (ports 49+). Plan all power wiring carefully at this scale.' },
+      f48v4: { name:'F48v4', ports:48, banks:6, portsPerBank:8, maxAmpsPerBank:30, diffOutputs:12,
+        notes:'6 banks &times; 8 ports. F48 v4 refresh. Up to 12 differential smart-port chains (ports 49+). Plan all power wiring carefully at this scale.' },
+      f48v5: { name:'F48v5', ports:48, banks:6, portsPerBank:8, maxAmpsPerBank:30, diffOutputs:12,
+        notes:'6 banks &times; 8 ports. F48 v5 with bidirectional ports. Up to 12 differential smart-port chains (ports 49+).' },
       f4v3:  { name:'F4v3',  ports:4,  banks:1, portsPerBank:4, maxAmpsPerBank:20, diffOutputs:1,
-        notes:'1 bank &times; 4 ports. Compact standalone or satellite/slave controller. Supports 1 SRx1 differential receiver.' },
+        notes:'1 bank &times; 4 ports. Compact standalone or satellite/slave controller. Up to 1 differential smart-port chain via expansion.' },
     }
   },
   genius: {
@@ -5500,15 +5519,20 @@ const CONTROLLERS = {
 // controller's smart port and expose their own set of local pixel ports.
 // They have their own PSU at the receiver location, so a receiver's load
 // does NOT count against the main controller's bank amp cap.
+//
+// NOTE on amp caps: Falcon does not publish per-port or board-wide amp caps
+// for its SRx receivers. The ampsPerPort / maxAmps values below are
+// community-sourced estimates (common forum/builder consensus) used here as
+// planning guidance only &mdash; verify against your own PSU and wiring.
 const RECEIVERS = {
-  srx1v4: { brand: 'Falcon', name: 'SRx1 v4', ports: 4, ampsPerPort: 6, maxAmps: 24,
+  srx1v4: { brand: 'Falcon', name: 'SRx1 v4', ports: 4, ampsPerPort: 6, maxAmps: 24, ampsEstimate: true,
     notes: '4-port differential smart receiver. Standard remote drop for Falcon &amp; Kulp smart ports.' },
-  srx1v5: { brand: 'Falcon', name: 'SRx1 v5', ports: 4, ampsPerPort: 6, maxAmps: 24,
+  srx1v5: { brand: 'Falcon', name: 'SRx1 v5', ports: 4, ampsPerPort: 6, maxAmps: 24, ampsEstimate: true,
     notes: '4-port differential smart receiver, v5 refresh. Same footprint as v4 with updated power connectors.' },
-  sr16:   { brand: 'Falcon', name: 'SR16',    ports: 16, ampsPerPort: 6, maxAmps: 30,
-    notes: '16-port large smart receiver for high-density remote drops. Consumes multiple smart-port slots on the main controller.' },
-  sr32:   { brand: 'Falcon', name: 'SR32',    ports: 32, ampsPerPort: 6, maxAmps: 60,
-    notes: '32-port smart receiver for very large remote installations. Consumes multiple smart-port slots on the main controller.' }
+  srx2:   { brand: 'Falcon', name: 'SRx2',    ports: 8, ampsPerPort: 6, maxAmps: 30, ampsEstimate: true,
+    notes: '8-port differential smart receiver (dual-receiver board). Counts as 2 smart-port chains on the main controller.' },
+  srx4:   { brand: 'Falcon', name: 'SRx4',    ports: 16, ampsPerPort: 6, maxAmps: 60, ampsEstimate: true,
+    notes: '16-port differential smart receiver (quad-receiver board) for high-density remote drops. Counts as 4 smart-port chains on the main controller.' }
 };
 
 // ── Controller UI helpers ──────────────────────────────────────────────────
@@ -7505,7 +7529,7 @@ const showPlanState = {
   },
   // ── Differential Receivers ──────────────────────────────────────────
   // Stored as an ordered list per controller key:
-  //   s.receivers[ctrlKey] = ['srx1v5', 'srx1v4', 'sr16']  (indices 0..N-1)
+  //   s.receivers[ctrlKey] = ['srx1v5', 'srx1v4', 'srx4']  (indices 0..N-1)
   // Port numbering: main 1..spec.ports, then each receiver's ports
   // continue sequentially in list order.
   getReceivers(ctrlKey) {
@@ -8036,7 +8060,7 @@ function buildReceiversHtml(brand, spec, ctrlKey) {
         </div>
         <button class="sp-link-btn" onclick="spRemoveReceiver(${idx})" title="Detach this receiver (clears its port assignments)">Remove</button>
       </div>
-      <div class="sp-recv-sub">${rec.notes} &bull; ${rec.ampsPerPort ? rec.ampsPerPort + 'A/port · ' : ''}max ${rec.maxAmps}A at the receiver's PSU</div>
+      <div class="sp-recv-sub">${rec.notes} &bull; ${rec.ampsPerPort ? rec.ampsPerPort + 'A/port · ' : ''}max ${rec.maxAmps}A at the receiver's PSU${rec.ampsEstimate ? ' <span class="sp-recv-estimate" title="Falcon does not publish per-port or board-wide amp caps for SRx receivers. These values are community-sourced planning estimates &mdash; verify against your own PSU and wiring.">(est.)</span>' : ''}</div>
       <div class="sp-port-grid"><div class="sp-bank"><div class="sp-bank-label">Receiver ports</div><div class="sp-bank-ports">`;
     for (let p = 0; p < rec.ports; p++) {
       html += _buildPortCardHtml(start + p, assignments);
